@@ -192,7 +192,7 @@ name or a fixed user folder.
   collects no telemetry.
 - The database is a local SQLite file without encryption.
 - The PDF is a cost statement, not an official tax invoice.
-- The installer and the executable are not code signed.
+- The installer and the executable are code signed by the SignPath Foundation (free code signing for open source).
 
 Read [SECURITY.md](SECURITY.md) for the security policy.
 
