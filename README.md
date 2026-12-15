@@ -1,25 +1,57 @@
 # PrintBill-rs
 
 <p align="center">
-  <img src="assets/logo.png" alt="PrintBill logo" width="180">
+  <img src="assets/logo.png" alt="PrintBill logo" width="160">
 </p>
 
-[![CI](https://github.com/PrintBill/PrintBill-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/PrintBill/PrintBill-rs/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Platform: Windows](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4.svg)](#requirements)
+<h3 align="center">Stop guessing what your 3D prints cost.</h3>
 
-PrintBill is a small, local Windows app for 3D print accounting. It reads sliced
-Bambu Studio files, works out what a print costs in filament, time and power,
-and writes a clean PDF cost statement. You can hand that statement to your
-school, club, employer or customer and get the money back.
+<p align="center">
+  PrintBill turns Bambu Studio files into clear PDF cost statements — locally, in seconds.
+</p>
 
-Everything stays on your computer. PrintBill has no cloud, no account and no
-internet connection.
+<p align="center">
+  <a href="https://github.com/PrintBill/PrintBill-rs/releases/latest"><img src="https://img.shields.io/github/v/release/PrintBill/PrintBill-rs?label=download&style=for-the-badge" alt="Latest release"></a>
+  <a href="https://github.com/PrintBill/PrintBill-rs/actions/workflows/ci.yml"><img src="https://github.com/PrintBill/PrintBill-rs/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-yellow.svg" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4.svg" alt="Windows 10 and 11">
+  <img src="https://img.shields.io/badge/built%20with-Rust-000000.svg?logo=rust" alt="Built with Rust">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/dashboard.png" alt="PrintBill dashboard with prints, costs and statements" width="900">
+</p>
+
+PrintBill is a local Windows app for 3D print accounting. It reads sliced Bambu
+Studio files, works out what each print costs in filament, time and power, and
+writes a clean PDF cost statement. Hand that statement to your school, club,
+employer or customer and get the money back — without a spreadsheet.
+
+Everything stays on your computer. No cloud, no account, no internet connection.
 
 > **This is the Rust edition of PrintBill and the recommended version for new
 > users.** It is the active edition, built with Rust and egui. The original
 > Python edition is in [PrintBill-py](https://github.com/PrintBill/PrintBill-py)
 > and receives bug fixes only.
+
+## Why PrintBill?
+
+- **No more spreadsheet archaeology.** Import a sliced file and the weight,
+  print time, material and preview are already filled in.
+- **A statement people understand.** A clean A4 PDF with a line per print, a
+  cost breakdown and a total — ready to send or print.
+- **Your data stays yours.** The database, PDFs and images live in your own
+  Windows profile. Nothing is uploaded.
+
+## Screenshots
+
+| Dashboard | Import |
+|---|---|
+| ![Dashboard](docs/screenshots/dashboard.png) | ![Import](docs/screenshots/import.png) |
+
+| Statement builder | PDF cost statement |
+|---|---|
+| ![Statement builder](docs/screenshots/statements.png) | ![PDF statement](docs/screenshots/statement-pdf.png) |
 
 ## Features
 
@@ -45,20 +77,21 @@ internet connection.
   including the file name.
 - Windows installer and uninstaller, with a choice to keep or delete your data.
 
-## Requirements
-
-- Windows 10 or Windows 11 (64-bit).
-- Administrator rights for the installer.
-- About 30 MB of free disk space for the program, plus space for your data.
-
 ## Install
 
 1. Open the [latest release](https://github.com/PrintBill/PrintBill-rs/releases/latest).
 2. Download `PrintBill-Setup-1.1.0.exe`.
 3. Start the installer. The default program folder is
    `C:\Program Files\PrintBill`.
-4. Finish the installation. The app makes its own data folder in
-   `%LOCALAPPDATA%\PrintBill` on the first start.
+4. Finish the installation and start PrintBill.
+
+On the first start, PrintBill asks you to choose **English** or **Nederlands**.
+English is selected by default. You can change the language later in
+**Settings → Appearance**.
+
+The app creates its own data folder in `%LOCALAPPDATA%\PrintBill`. The installer
+starts with a clean, empty database: no sample prints, filaments or projects are
+included.
 
 The installer is not code signed. Windows SmartScreen can warn you. Check that
 the file comes from this repository, then choose **More info → Run anyway**.
@@ -116,9 +149,12 @@ Run the script:
 installer\build_installer.bat
 ```
 
-It builds the release executable, copies the files to `dist\PrintBillRust` and
-compiles `installer\PrintBill.iss` with Inno Setup 6. The result is
-`dist\PrintBill-Setup-1.1.0.exe`.
+It builds the release executable, copies only the program and licence files to
+`dist\PrintBillRust`, and compiles `installer\PrintBill.iss` with Inno Setup 6.
+The result is `dist\PrintBill-Setup-1.1.0.exe`.
+
+The build fails if a database file or a `Database` folder is found in the
+staging folder, so test data cannot end up in a public installer.
 
 The program goes to Program Files, the data stays in `%LOCALAPPDATA%\PrintBill`,
 and the uninstaller asks whether to keep or delete your data.
@@ -127,7 +163,7 @@ and the uninstaller asks whether to keep or delete your data.
 
 - `src/models.rs` - database models
 - `src/db.rs` - SQLite schema (v8), queries and backups
-- `src/paths.rs` - data folder, migration and the migration marker
+- `src/paths.rs` - data folder, migration and install markers
 - `src/three_mf.rs` - 3MF parser
 - `src/import.rs` - incoming folder, profiles and plates
 - `src/calc.rs` - costs and combined statement totals
@@ -136,8 +172,8 @@ and the uninstaller asks whether to keep or delete your data.
 - `src/theme.rs` - light and dark palettes, cards, buttons and navigation
 - `src/pages/` - one file per page and the dialogs
 - `src/app.rs` - state, actions, import loop and shell
-- `assets/` - logo source, generated logo PNG's, app icon and fonts
-- `scripts/make_logo.py` - rebuilds the logo PNG's and the multi-size Windows icon
+- `assets/` - logo source, generated logo PNGs, app icon and fonts
+- `scripts/make_logo.py` - rebuilds the logo PNGs and the multi-size Windows icon
 - `installer/` - Inno Setup script and build script
 
 ## Data folders
@@ -153,12 +189,9 @@ and the uninstaller asks whether to keep or delete your data.
     Backups\
 ```
 
-You can change the import, export and backup folders in Settings.
-
-## Language
-
-PrintBill starts in English. In **Settings → Appearance** you can choose Dutch.
-The screen text and the PDF change to the same language.
+You can change the import, export and backup folders in Settings. The default
+paths are created for the current Windows user; no path contains a developer
+name or a fixed user folder.
 
 ## Privacy and limits
 
@@ -188,7 +221,7 @@ their own licenses. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Credits
 
-Designed and built by Sander Van Praet.
+Designed and built by the PrintBill contributors.
 
 - Interface and app: Rust, eframe/egui.
 - Database: SQLite via rusqlite.

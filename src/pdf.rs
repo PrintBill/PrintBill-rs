@@ -1040,9 +1040,9 @@ mod preview_tests {
             position,
             quantity: 1,
             print_name: name.to_string(),
-            project_name: "Behuizing".to_string(),
+            project_name: "Enclosure".to_string(),
             printer_model: "Bambu Lab P1S".to_string(),
-            filament_summary: "Bambu Lab PLA Basic · Zwart · 1,75 mm".to_string(),
+            filament_summary: "Bambu Lab PLA Basic · Black · 1.75 mm".to_string(),
             total_grams: grams,
             print_time_seconds: 10260,
             material_cost_cents: cents,
@@ -1060,7 +1060,7 @@ mod preview_tests {
                 "combined".to_string()
             },
             created_at: format::now_iso(),
-            user_name: "Sander Van Praet".to_string(),
+            user_name: "Alex Morgan".to_string(),
             print_count: count,
             total_grams: 141.4,
             total_time_seconds: 10260,
@@ -1075,18 +1075,18 @@ mod preview_tests {
     fn professional_profile() -> PdfProfile {
         PdfProfile {
             professional: true,
-            company_name: "Studio Voorbeeld BV".to_string(),
-            company_address: "Marktstraat 1".to_string(),
+            company_name: "Studio North".to_string(),
+            company_address: "12 Market Street".to_string(),
             company_postal_code: "2000".to_string(),
-            company_city: "Antwerpen".to_string(),
-            company_country: "België".to_string(),
+            company_city: "Antwerp".to_string(),
+            company_country: "Belgium".to_string(),
             company_phone: "+32 3 123 45 67".to_string(),
-            company_email: "factuur@voorbeeld.be".to_string(),
-            company_website: "www.voorbeeld.be".to_string(),
-            company_vat: "BE0123456789".to_string(),
-            company_iban: "BE68 5390 0754 7034".to_string(),
-            company_bic: "GEBABEBB".to_string(),
-            company_footer: "Bedankt voor je vertrouwen.".to_string(),
+            company_email: "hello@studionorth.example".to_string(),
+            company_website: "www.studionorth.example".to_string(),
+            company_vat: "BE0000000000".to_string(),
+            company_iban: "BE00 0000 0000 0000".to_string(),
+            company_bic: "DEMOBBBB".to_string(),
+            company_footer: "Thank you for your business.".to_string(),
         }
     }
 
@@ -1095,7 +1095,7 @@ mod preview_tests {
         let out = std::env::temp_dir().join("printbill-pdf-preview");
         let _ = std::fs::remove_dir_all(&out);
         std::fs::create_dir_all(&out).unwrap();
-        let single = vec![item(1, "Envelope Base.stl", 141.4, 283)];
+        let single = vec![item(1, "Desk cable organizer", 141.4, 283)];
         let personal = PdfProfile::default();
 
         let mut invoice = sample_invoice("PB-2026-006", 1, 294);
@@ -1110,15 +1110,15 @@ mod preview_tests {
         let mut private_invoice = sample_invoice("PB-2026-008", 1, 294);
         private_invoice.user_name.clear();
         private_invoice.customer_type = "private".to_string();
-        private_invoice.customer_first_name = "Sander".to_string();
-        private_invoice.customer_last_name = "Van Praet".to_string();
-        private_invoice.customer_address = "Kerkstraat 12".to_string();
+        private_invoice.customer_first_name = "Alex".to_string();
+        private_invoice.customer_last_name = "Morgan".to_string();
+        private_invoice.customer_address = "12 Church Street".to_string();
         private_invoice.customer_postal_code = "2000".to_string();
-        private_invoice.customer_city = "Antwerpen".to_string();
-        private_invoice.customer_country = "België".to_string();
-        private_invoice.project_name = "Behuizing".to_string();
+        private_invoice.customer_city = "Antwerp".to_string();
+        private_invoice.customer_country = "Belgium".to_string();
+        private_invoice.project_name = "Enclosure".to_string();
         private_invoice.notes =
-            "Geprint in opdracht van de opleiding. Levering na goedkeuring.".to_string();
+            "Printed for the design course. Delivery after approval.".to_string();
         let path = generate(&private_invoice, &single, &out, Lang::Nl, &professional).unwrap();
         println!("professional-private-nl: {}", path.display());
         private_invoice.document_number = "PB-2026-009".to_string();
@@ -1129,13 +1129,13 @@ mod preview_tests {
         let mut company_invoice = private_invoice.clone();
         company_invoice.document_number = "PB-2026-013".to_string();
         company_invoice.customer_type = "company".to_string();
-        company_invoice.customer_company_name = "Voorbeeld Producties BV".to_string();
-        company_invoice.customer_first_name = "Elke".to_string();
+        company_invoice.customer_company_name = "Northwind Products".to_string();
+        company_invoice.customer_first_name = "Jamie".to_string();
         company_invoice.customer_last_name = "De Vries".to_string();
-        company_invoice.customer_address = "Industrieweg 45 bus 3".to_string();
+        company_invoice.customer_address = "45 Industry Road".to_string();
         company_invoice.customer_postal_code = "9000".to_string();
-        company_invoice.customer_city = "Gent".to_string();
-        company_invoice.customer_country = "België".to_string();
+        company_invoice.customer_city = "Ghent".to_string();
+        company_invoice.customer_country = "Belgium".to_string();
         let path = generate(&company_invoice, &single, &out, Lang::Nl, &professional).unwrap();
         println!("professional-company-nl: {}", path.display());
         company_invoice.document_number = "PB-2026-014".to_string();
@@ -1144,8 +1144,8 @@ mod preview_tests {
 
         // Old statement with only name / school / class must keep working.
         let mut legacy_invoice = sample_invoice("PB-2026-015", 1, 294);
-        legacy_invoice.school = "Hogeschool PXL".to_string();
-        legacy_invoice.class_name = "3D-printen".to_string();
+        legacy_invoice.school = "Demo School".to_string();
+        legacy_invoice.class_name = "3D Printing".to_string();
         let path = generate(&legacy_invoice, &single, &out, Lang::Nl, &professional).unwrap();
         println!("professional-legacy-nl: {}", path.display());
 

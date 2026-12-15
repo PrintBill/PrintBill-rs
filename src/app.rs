@@ -234,6 +234,7 @@ pub struct App {
     pub last_backup: Instant,
     pub last_backup_check: Instant,
     pub busy_message: Option<String>,
+    pub first_run: bool,
 }
 
 impl App {
@@ -244,6 +245,7 @@ impl App {
             panic!("PrintBill kan de database niet openen: {error}");
         });
         let _ = db.rebase_paths(crate::paths::LEGACY_DIR, &paths.base.display().to_string());
+        let first_run = !db.all_settings().contains_key("setting.first_run_done");
         let mut settings = AppSettings::defaults(&paths);
         settings.load(&db);
         let lang = Lang::from_code(&settings.ui_language);
@@ -295,6 +297,7 @@ impl App {
             last_backup: Instant::now(),
             last_backup_check: Instant::now(),
             busy_message: None,
+            first_run,
         };
         app.reload();
         if app.page == Page::Invoices {
@@ -1421,6 +1424,7 @@ impl eframe::App for App {
             });
 
         self.modals(ctx);
+        self.first_run_modal(ctx);
         self.toasts(ctx);
     }
 }

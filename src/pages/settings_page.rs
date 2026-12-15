@@ -504,7 +504,7 @@ fn settings_right(app: &mut App, ui: &mut egui::Ui, pal: &theme::Palette, lang: 
             ui.label(RichText::new(lang.pick("Taal", "Language")).size(11.5).color(pal.text));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 egui::ComboBox::from_id_salt("language")
-                    .selected_text(lang.name())
+                    .selected_text(Lang::from_code(&app.settings_draft.ui_language).name())
                     .width(150.0)
                     .show_ui(ui, |ui| {
                         if ui

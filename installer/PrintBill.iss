@@ -36,19 +36,19 @@ AllowNoIcons=yes
 SetupLogging=yes
 VersionInfoVersion=1.1.0.0
 VersionInfoCompany={#MyAppPublisher}
-VersionInfoDescription=PrintBill installatie
+VersionInfoDescription=PrintBill installer
 VersionInfoProductName={#MyAppName}
 VersionInfoProductVersion={#MyAppVersion}
 VersionInfoCopyright=Copyright (c) 2026 PrintBill
 
 [Languages]
-Name: "dutch"; MessagesFile: "compiler:Languages\Dutch.isl"
+Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
-Name: "desktopicon"; Description: "Een pictogram op het bureaublad maken"; GroupDescription: "Extra snelkoppelingen:"; Flags: unchecked
+Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional shortcuts:"; Flags: unchecked
 
 [InstallDelete]
-; Bestanden van de oude Python-versie opruimen.
+; Remove files from the old Python edition.
 Type: filesandordirs; Name: "{app}\_internal"
 Type: files; Name: "{app}\PrintBill.exe"
 
@@ -57,12 +57,12 @@ Source: "..\dist\PrintBillRust\*"; DestDir: "{app}"; Flags: ignoreversion recurs
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"
-Name: "{group}\{#MyAppName} verwijderen"; Filename: "{uninstallexe}"
+Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
-; De app maakt bij de eerste start zelf de gegevensmap in %LOCALAPPDATA% aan.
-Filename: "{app}\{#MyAppExeName}"; Description: "{#MyAppName} nu starten"; Flags: nowait postinstall skipifsilent
+; The app creates its data folder in %LOCALAPPDATA% on first start.
+Filename: "{app}\{#MyAppExeName}"; Description: "Start {#MyAppName}"; Flags: nowait postinstall skipifsilent
 
 [Code]
 var
@@ -90,16 +90,36 @@ begin
   Result := '';
   ChosenDir := StripTrailingSlash(ExpandConstant('{app}'));
   if CompareText(ChosenDir, StripTrailingSlash(PrintBillDataDir())) = 0 then
-    Result := 'Kies een andere installatiemap dan de gegevensmap van PrintBill.';
+    Result := 'Choose a program folder other than the PrintBill data folder.';
 end;
 
 procedure StopPrintBill;
 var
   ResultCode: Integer;
 begin
-  // Sluit een eventueel draaiende PrintBill vóór het verwijderen van bestanden.
+  // Close a running PrintBill before files are replaced.
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM PrintBill.exe', '',
        SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+procedure CleanPreReleaseData;
+var
+  DataDir: String;
+begin
+  DataDir := PrintBillDataDir();
+  // A real installation writes this marker. Without it the folder is from a
+  // development or test build, so the public installer starts with clean data.
+  if FileExists(DataDir + '\.printbill_installed') then
+    Exit;
+  if DirExists(DataDir) then
+  begin
+    StopPrintBill;
+    DelTree(DataDir, True, True, True);
+  end;
+  ForceDirectories(DataDir);
+  // Do not copy old C:\PrintBill data into this fresh installation.
+  SaveStringToFile(DataDir + '\.printbill_migrated', '1', False);
+  SaveStringToFile(DataDir + '\.printbill_installed', '1', False);
 end;
 
 procedure RemoveIfEmpty(const Directory: String);
@@ -128,9 +148,12 @@ procedure CurStepChanged(CurStep: TSetupStep);
 var
   ResultCode: Integer;
 begin
+  if CurStep = ssInstall then
+    CleanPreReleaseData;
+
   if CurStep = ssPostInstall then
   begin
-    // Laat Windows de nieuwe pictogrammen direct oppikken.
+    // Let Windows pick up the new shortcuts immediately.
     SHChangeNotify($08000000, $0000, 0, 0);
     if FileExists(ExpandConstant('{sys}\ie4uinit.exe')) then
       Exec(ExpandConstant('{sys}\ie4uinit.exe'), '-show', '', SW_HIDE,
@@ -147,16 +170,16 @@ begin
 
   if UninstallSilent then
   begin
-    // Voor geautomatiseerd testen/beheer: /REMOVEDATA=1 verwijdert ook de gegevens.
+    // For automated testing and management: /REMOVEDATA=1 also removes data.
     RemoveUserData := ExpandConstant('{param:REMOVEDATA|0}') = '1';
     Exit;
   end;
 
   Answer := MsgBox(
-    'Wilt u uw PrintBill-gegevens bewaren?' + #13#10 + #13#10 +
-    'Ja  - PrintBill verwijderen, gegevens bewaren (aanbevolen)' + #13#10 +
-    'Nee - PrintBill volledig verwijderen, inclusief alle gegevens' + #13#10 +
-    'Annuleren - verwijderen afbreken',
+    'Do you want to keep your PrintBill data?' + #13#10 + #13#10 +
+    'Yes  - Remove PrintBill and keep my data (recommended)' + #13#10 +
+    'No   - Remove PrintBill and delete all my data' + #13#10 +
+    'Cancel - Stop the uninstall',
     mbConfirmation, MB_YESNOCANCEL);
 
   if Answer = IDCANCEL then
@@ -168,9 +191,9 @@ begin
   if Answer = IDNO then
   begin
     Answer := MsgBox(
-      'WAARSCHUWING: u staat op het punt de database, alle PDF-afrekeningen, ' +
-      'het archief en de logbestanden definitief te verwijderen.' + #13#10 + #13#10 +
-      'Deze gegevens kunnen niet worden hersteld. Wilt u echt volledig verwijderen?',
+      'WARNING: you are about to permanently delete the database, all PDF ' +
+      'statements, the archive and the log files.' + #13#10 + #13#10 +
+      'This data cannot be recovered. Do you really want to remove everything?',
       mbError, MB_YESNO);
     if Answer <> IDYES then
     begin

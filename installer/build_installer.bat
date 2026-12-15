@@ -22,12 +22,25 @@ if errorlevel 1 (
 )
 
 echo [2/3] Staging files...
-if not exist "dist\PrintBillRust" mkdir "dist\PrintBillRust"
+if exist "dist\PrintBillRust" rmdir /s /q "dist\PrintBillRust"
+mkdir "dist\PrintBillRust"
 copy /y "target\release\printbill.exe" "dist\PrintBillRust\PrintBill.exe" >nul
 copy /y "LICENSE" "dist\PrintBillRust\LICENSE" >nul
 copy /y "THIRD_PARTY_NOTICES.md" "dist\PrintBillRust\THIRD_PARTY_NOTICES.md" >nul
 if not exist "dist\PrintBillRust\PrintBill.exe" (
     echo [ERROR] dist\PrintBillRust\PrintBill.exe was not created.
+    exit /b 1
+)
+if exist "dist\PrintBillRust\*.db" (
+    echo [ERROR] A database file was found in the installer staging folder.
+    exit /b 1
+)
+if exist "dist\PrintBillRust\*.sqlite" (
+    echo [ERROR] A database file was found in the installer staging folder.
+    exit /b 1
+)
+if exist "dist\PrintBillRust\Database" (
+    echo [ERROR] A Database folder was found in the installer staging folder.
     exit /b 1
 )
 

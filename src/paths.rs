@@ -13,6 +13,10 @@ pub const LEGACY_DIR: &str = r"C:\PrintBill";
 /// trigger a new copy from the old folder, or deleted prints would return.
 pub const MIGRATION_MARKER: &str = ".printbill_migrated";
 
+/// Written by the app and by the installer. The installer uses it to tell a
+/// real installation from a development or test data folder.
+pub const INSTALL_MARKER: &str = ".printbill_installed";
+
 pub fn data_dir() -> PathBuf {
     if let Ok(value) = std::env::var("PRINTBILL_DATA_DIR") {
         if !value.trim().is_empty() {
@@ -142,6 +146,7 @@ impl Paths {
         let probe = self.base.join(".printbill_write_test");
         std::fs::write(&probe, b"ok")?;
         let _ = std::fs::remove_file(probe);
+        let _ = std::fs::write(self.base.join(INSTALL_MARKER), b"1");
         Ok(())
     }
 

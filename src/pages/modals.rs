@@ -150,6 +150,109 @@ pub(crate) fn customer_form_fields(
 }
 
 impl App {
+    /// First start after installation: choose the interface language. English
+    /// is selected by default. The choice is saved before the app continues.
+    pub fn first_run_modal(&mut self, ctx: &egui::Context) {
+        if !self.first_run {
+            return;
+        }
+        theme::dim_background(ctx);
+        let pal = self.pal.clone();
+        let selected = Lang::from_code(&self.settings_draft.ui_language);
+        let mut done = false;
+        egui::Window::new("PrintBill language")
+            .id(egui::Id::new("printbill_first_run"))
+            .title_bar(false)
+            .collapsible(false)
+            .resizable(false)
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .frame(theme::modal_frame(&pal))
+            .min_width(480.0)
+            .max_width(480.0)
+            .show(ctx, |ui| {
+                theme::constrain_width(ui, 436.0);
+                ui.label(
+                    RichText::new("PrintBill")
+                        .size(24.0)
+                        .family(theme::bold())
+                        .color(pal.accent),
+                );
+                ui.add_space(2.0);
+                ui.label(
+                    RichText::new(selected.pick("Welkom bij PrintBill", "Welcome to PrintBill"))
+                        .size(18.0)
+                        .family(theme::bold())
+                        .color(pal.text),
+                );
+                ui.label(
+                    RichText::new(selected.pick(
+                        "Kies de taal van de app en de PDF. Je kunt dit later wijzigen in Instellingen.",
+                        "Choose the language of the app and the PDF. You can change it later in Settings.",
+                    ))
+                    .size(11.5)
+                    .color(pal.muted),
+                );
+                ui.add_space(14.0);
+                for (code, title, description) in [
+                    ("en", "English", "English interface and PDF"),
+                    ("nl", "Nederlands", "Nederlandse interface en PDF"),
+                ] {
+                    let active = self.settings_draft.ui_language == code;
+                    let frame = egui::Frame::none()
+                        .fill(if active { pal.accent_soft } else { pal.surface_alt })
+                        .stroke(egui::Stroke::new(
+                            1.0,
+                            if active { pal.accent } else { pal.border },
+                        ))
+                        .rounding(10.0)
+                        .inner_margin(egui::Margin::symmetric(12.0, 10.0));
+                    let response = frame
+                        .show(ui, |ui| {
+                            theme::constrain_width(ui, 412.0);
+                            ui.horizontal(|ui| {
+                                let _ = ui.radio(active, "");
+                                ui.vertical(|ui| {
+                                    ui.label(
+                                        RichText::new(title)
+                                            .size(13.0)
+                                            .family(theme::bold())
+                                            .color(pal.text),
+                                    );
+                                    ui.label(RichText::new(description).size(10.0).color(pal.muted));
+                                });
+                            });
+                        })
+                        .response
+                        .interact(egui::Sense::click());
+                    if response.clicked() {
+                        self.settings_draft.ui_language = code.to_string();
+                    }
+                    ui.add_space(6.0);
+                }
+                ui.add_space(10.0);
+                if theme::primary(ui, &pal, selected.pick("Doorgaan", "Continue")).clicked() {
+                    done = true;
+                }
+            });
+        if done {
+            let code = self.settings_draft.ui_language.clone();
+            let payload = vec![
+                ("setting.ui_language".to_string(), code.clone()),
+                ("setting.first_run_done".to_string(), "1".to_string()),
+            ];
+            match self.db.set_settings(&payload) {
+                Ok(()) => {
+                    self.settings.ui_language = code.clone();
+                    self.settings_draft.ui_language = code.clone();
+                    self.lang = Lang::from_code(&code);
+                    self.first_run = false;
+                }
+                Err(error) => self.toast(error, crate::app::ToastKind::Error),
+            }
+        }
+    }
+
     pub fn modals(&mut self, ctx: &egui::Context) {
         if self.editor.is_some()
             || self.filament_editor.is_some()
