@@ -5,7 +5,7 @@
 ; Uninstaller: user data is kept by default.
 
 #define MyAppName "PrintBill"
-#define MyAppVersion "1.0.1"
+#define MyAppVersion "1.1.0"
 #define MyAppPublisher "PrintBill"
 #define MyAppExeName "PrintBill.exe"
 
@@ -19,7 +19,7 @@ DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 OutputDir=..\dist
-OutputBaseFilename=PrintBill-Setup-1.0.1
+OutputBaseFilename=PrintBill-Setup-1.1.0
 SetupIconFile=..\assets\app.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2/max
@@ -34,7 +34,7 @@ CloseApplications=yes
 RestartApplications=no
 AllowNoIcons=yes
 SetupLogging=yes
-VersionInfoVersion=1.0.1.0
+VersionInfoVersion=1.1.0.0
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription=PrintBill installatie
 VersionInfoProductName={#MyAppName}

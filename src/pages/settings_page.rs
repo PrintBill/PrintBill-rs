@@ -181,15 +181,35 @@ impl App {
                     ui.add_space(10.0);
                     theme::divider(ui, &pal);
                     ui.add_space(8.0);
+                    section_title(ui, &pal, self.lang.pick("Klantgegevens", "Customer details"), self.lang.pick("Standaard klant voor nieuwe afrekeningen", "Default customer for new statements"));
+                    ui.add_space(6.0);
+                    super::modals::customer_form_fields(
+                        ui,
+                        &pal,
+                        self.lang,
+                        &mut self.settings_draft.customer_type,
+                        &mut self.settings_draft.customer_company_name,
+                        &mut self.settings_draft.customer_first_name,
+                        &mut self.settings_draft.customer_last_name,
+                        &mut self.settings_draft.customer_address,
+                        &mut self.settings_draft.customer_postal_code,
+                        &mut self.settings_draft.customer_city,
+                        &mut self.settings_draft.customer_country,
+                    );
+                    ui.add_space(6.0);
+                } else {
+                    ui.add_space(10.0);
+                    theme::divider(ui, &pal);
+                    ui.add_space(8.0);
                     section_title(ui, &pal, self.lang.pick("Contactpersoon", "Contact person"), self.lang.pick("Standaard klantgegevens voor nieuwe afrekeningen", "Default customer details for new statements"));
                     ui.add_space(6.0);
+                    theme::text_field(ui, self.lang.pick("Naam", "Name"), &mut self.settings_draft.user_name, &pal, self.lang.pick("Voor- en achternaam", "First and last name"));
+                    ui.add_space(6.0);
+                    theme::text_field(ui, self.lang.pick("School of klant", "School or customer"), &mut self.settings_draft.school, &pal, "");
+                    ui.add_space(6.0);
+                    theme::text_field(ui, self.lang.pick("Klas of afdeling", "Class or department"), &mut self.settings_draft.class_name, &pal, "");
+                    ui.add_space(6.0);
                 }
-                theme::text_field(ui, self.lang.pick("Naam", "Name"), &mut self.settings_draft.user_name, &pal, self.lang.pick("Voor- en achternaam", "First and last name"));
-                ui.add_space(6.0);
-                theme::text_field(ui, self.lang.pick("School of klant", "School or customer"), &mut self.settings_draft.school, &pal, "");
-                ui.add_space(6.0);
-                theme::text_field(ui, self.lang.pick("Klas of afdeling", "Class or department"), &mut self.settings_draft.class_name, &pal, "");
-                ui.add_space(6.0);
                 theme::multiline_field(ui, self.lang.pick("Standaard toelichting", "Default note"), &mut self.settings_draft.invoice_note, &pal, 3);
             });
             left.add_space(12.0);

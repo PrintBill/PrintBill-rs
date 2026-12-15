@@ -70,6 +70,99 @@ fn footer_buttons(
     });
 }
 
+/// Customer form shared by the settings page, the statement wizard and the
+/// statement edit dialog: private / company choice, name, address.
+pub(crate) fn customer_form_fields(
+    ui: &mut egui::Ui,
+    pal: &theme::Palette,
+    lang: Lang,
+    customer_type: &mut String,
+    company_name: &mut String,
+    first_name: &mut String,
+    last_name: &mut String,
+    address: &mut String,
+    postal_code: &mut String,
+    city: &mut String,
+    country: &mut String,
+) {
+    let is_company = customer_type.trim().eq_ignore_ascii_case("company");
+    ui.horizontal(|ui| {
+        if theme::chip(ui, pal, lang.pick("Particulier", "Private individual"), !is_company).clicked() {
+            *customer_type = "private".to_string();
+        }
+        if theme::chip(ui, pal, lang.pick("Bedrijf", "Company"), is_company).clicked() {
+            *customer_type = "company".to_string();
+        }
+    });
+    ui.add_space(4.0);
+    if is_company {
+        theme::text_field(
+            ui,
+            lang.pick("Bedrijfsnaam", "Company name"),
+            company_name,
+            pal,
+            "",
+        );
+        ui.add_space(4.0);
+    }
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
+            if is_company {
+                theme::small_label(ui, lang.pick("Contactpersoon (optioneel)", "Contact person (optional)"), pal);
+                ui.add_space(2.0);
+            }
+            let total = ui.available_width();
+            let half = ((total - 8.0) / 2.0).max(70.0);
+            ui.horizontal(|ui| {
+                ui.allocate_ui_with_layout(
+                    Vec2::new(half, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_width(half);
+                        theme::text_field(ui, lang.pick("Voornaam", "First name"), first_name, pal, "");
+                    },
+                );
+                ui.add_space(8.0);
+                ui.allocate_ui_with_layout(
+                    Vec2::new(half, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_width(half);
+                        theme::text_field(ui, lang.pick("Achternaam", "Last name"), last_name, pal, "");
+                    },
+                );
+            });
+        });
+    });
+    ui.add_space(4.0);
+    theme::text_field(ui, lang.pick("Adres", "Address"), address, pal, "");
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        let total = ui.available_width();
+        let postal_w = (total * 0.32).clamp(80.0, 140.0);
+        let city_w = (total - postal_w - 8.0).max(70.0);
+        ui.allocate_ui_with_layout(
+            Vec2::new(postal_w, 0.0),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                ui.set_width(postal_w);
+                theme::text_field(ui, lang.pick("Postcode", "Postal code"), postal_code, pal, "");
+            },
+        );
+        ui.add_space(8.0);
+        ui.allocate_ui_with_layout(
+            Vec2::new(city_w, 0.0),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                ui.set_width(city_w);
+                theme::text_field(ui, lang.pick("Plaats", "City"), city, pal, "");
+            },
+        );
+    });
+    ui.add_space(4.0);
+    theme::text_field(ui, lang.pick("Land", "Country"), country, pal, "");
+}
+
 impl App {
     pub fn modals(&mut self, ctx: &egui::Context) {
         if self.editor.is_some()
@@ -894,80 +987,74 @@ impl App {
             invoice.document_number
         );
         let professional = self.settings.is_professional();
+        if professional {
+            // Statements from before schema 8 only hold one name field.
+            invoice.normalize_customer();
+        }
         modal(ctx, &pal, &title, &subtitle, 660.0, |ui| {
-            ui.horizontal(|ui| {
-                if professional {
-                    ui.vertical(|ui| {
-                        theme::small_label(ui, self.t("Naam", "Name"), &pal);
-                        ui.add(
-                            egui::TextEdit::singleline(&mut invoice.user_name)
-                                .desired_width(280.0)
-                                .margin(Vec2::new(9.0, 7.0)),
-                        );
-                    });
-                    ui.add_space(6.0);
-                }
-                ui.vertical(|ui| {
-                    theme::small_label(ui, self.t("Status", "Status"), &pal);
-                    egui::ComboBox::from_id_salt("invoice_status")
-                        .selected_text(match invoice.status.as_str() {
-                            "concept" => self.t("Concept", "Draft"),
-                            "aangepast" => self.t("Aangepast", "Changed"),
-                            _ => self.t("Definitief", "Final"),
-                        })
-                        .width(150.0)
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut invoice.status, "definitief".to_string(), self.t("Definitief", "Final"));
-                            ui.selectable_value(&mut invoice.status, "concept".to_string(), self.t("Concept", "Draft"));
-                            ui.selectable_value(&mut invoice.status, "aangepast".to_string(), self.t("Aangepast", "Changed"));
+            egui::ScrollArea::vertical()
+                .max_height(480.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            theme::small_label(ui, self.t("Status", "Status"), &pal);
+                            egui::ComboBox::from_id_salt("invoice_status")
+                                .selected_text(match invoice.status.as_str() {
+                                    "concept" => self.t("Concept", "Draft"),
+                                    "aangepast" => self.t("Aangepast", "Changed"),
+                                    _ => self.t("Definitief", "Final"),
+                                })
+                                .width(150.0)
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut invoice.status, "definitief".to_string(), self.t("Definitief", "Final"));
+                                    ui.selectable_value(&mut invoice.status, "concept".to_string(), self.t("Concept", "Draft"));
+                                    ui.selectable_value(&mut invoice.status, "aangepast".to_string(), self.t("Aangepast", "Changed"));
+                                });
                         });
-                });
-            });
-            if professional {
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    ui.vertical(|ui| {
-                        theme::small_label(ui, self.t("School of bedrijf", "School or company"), &pal);
-                        ui.add(
-                            egui::TextEdit::singleline(&mut invoice.school)
-                                .desired_width(280.0)
-                                .margin(Vec2::new(9.0, 7.0)),
+                    });
+                    if professional {
+                        ui.add_space(8.0);
+                        theme::small_label(ui, self.t("Klantgegevens", "Customer details"), &pal);
+                        ui.add_space(2.0);
+                        customer_form_fields(
+                            ui,
+                            &pal,
+                            self.lang,
+                            &mut invoice.customer_type,
+                            &mut invoice.customer_company_name,
+                            &mut invoice.customer_first_name,
+                            &mut invoice.customer_last_name,
+                            &mut invoice.customer_address,
+                            &mut invoice.customer_postal_code,
+                            &mut invoice.customer_city,
+                            &mut invoice.customer_country,
                         );
+                    }
+                    ui.add_space(8.0);
+                    ui.vertical(|ui| {
+                        theme::small_label(ui, self.t("Indeling van de PDF", "PDF layout"), &pal);
+                        ui.horizontal(|ui| {
+                            if theme::chip(ui, &pal, self.t("Uitgebreid", "Detailed"), invoice.pdf_layout != "single_page").clicked() {
+                                invoice.pdf_layout = "multi_page".to_string();
+                            }
+                            if theme::chip(ui, &pal, self.t("Compact", "Compact"), invoice.pdf_layout == "single_page").clicked() {
+                                invoice.pdf_layout = "single_page".to_string();
+                            }
+                        });
                     });
                     ui.add_space(6.0);
-                    ui.vertical(|ui| {
-                        theme::small_label(ui, self.t("Klas", "Class"), &pal);
-                        ui.add(
-                            egui::TextEdit::singleline(&mut invoice.class_name)
-                                .desired_width(280.0)
-                                .margin(Vec2::new(9.0, 7.0)),
-                        );
-                    });
+                    theme::multiline_field(ui, self.t("Toelichting", "Notes"), &mut invoice.notes, &pal, 3);
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new(self.t(
+                            "Bij opslaan wordt de PDF opnieuw gemaakt. De vorige versie blijft bewaard.",
+                            "Saving regenerates the PDF. The previous version is kept.",
+                        ))
+                        .size(10.0)
+                        .color(pal.muted),
+                    );
                 });
-            }
-            ui.add_space(6.0);
-            ui.vertical(|ui| {
-                theme::small_label(ui, self.t("Indeling van de PDF", "PDF layout"), &pal);
-                ui.horizontal(|ui| {
-                    if theme::chip(ui, &pal, self.t("Uitgebreid", "Detailed"), invoice.pdf_layout != "single_page").clicked() {
-                        invoice.pdf_layout = "multi_page".to_string();
-                    }
-                    if theme::chip(ui, &pal, self.t("Compact", "Compact"), invoice.pdf_layout == "single_page").clicked() {
-                        invoice.pdf_layout = "single_page".to_string();
-                    }
-                });
-            });
-            ui.add_space(6.0);
-            theme::multiline_field(ui, self.t("Toelichting", "Notes"), &mut invoice.notes, &pal, 3);
-            ui.add_space(8.0);
-            ui.label(
-                RichText::new(self.t(
-                    "Bij opslaan wordt de PDF opnieuw gemaakt. De vorige versie blijft bewaard.",
-                    "Saving regenerates the PDF. The previous version is kept.",
-                ))
-                .size(10.0)
-                .color(pal.muted),
-            );
             footer_buttons(ui, &pal, &mut close, &mut save, self.t("Annuleren", "Cancel"), self.t("Opslaan en PDF maken", "Save and make PDF"));
         });
         if save {
@@ -1081,26 +1168,29 @@ impl App {
                     );
                     ui.add_space(18.0);
                     ui.vertical(|ui| {
-                        if self.settings.is_professional() {
-                            theme::small_label(ui, self.t("Klantgegevens", "Customer details"), &pal);
-                            ui.add_space(2.0);
-                            ui.add(
-                                egui::TextEdit::singleline(&mut wizard.user_name)
-                                    .hint_text(self.t("Naam", "Name"))
-                                    .margin(Vec2::new(9.0, 7.0)),
-                            );
-                            ui.add(
-                                egui::TextEdit::singleline(&mut wizard.school)
-                                    .hint_text(self.t("School of bedrijf", "School or company"))
-                                    .margin(Vec2::new(9.0, 7.0)),
-                            );
-                            ui.add(
-                                egui::TextEdit::singleline(&mut wizard.class_name)
-                                    .hint_text(self.t("Klas", "Class"))
-                                    .margin(Vec2::new(9.0, 7.0)),
-                            );
-                        }
-                        egui::ComboBox::from_id_salt("wizard_project")
+                        egui::ScrollArea::vertical()
+                            .max_height(360.0)
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                if self.settings.is_professional() {
+                                    theme::small_label(ui, self.t("Klantgegevens", "Customer details"), &pal);
+                                    ui.add_space(2.0);
+                                    customer_form_fields(
+                                        ui,
+                                        &pal,
+                                        self.lang,
+                                        &mut wizard.customer_type,
+                                        &mut wizard.customer_company_name,
+                                        &mut wizard.customer_first_name,
+                                        &mut wizard.customer_last_name,
+                                        &mut wizard.customer_address,
+                                        &mut wizard.customer_postal_code,
+                                        &mut wizard.customer_city,
+                                        &mut wizard.customer_country,
+                                    );
+                                    ui.add_space(6.0);
+                                }
+                                egui::ComboBox::from_id_salt("wizard_project")
                             .selected_text(match wizard.project_id {
                                 Some(id) => projects
                                     .iter()
@@ -1133,8 +1223,9 @@ impl App {
                                 wizard.layout = "single_page".to_string();
                             }
                         });
-                        ui.add_space(6.0);
-                        theme::multiline_field(ui, self.t("Toelichting", "Notes"), &mut wizard.notes, &pal, 2);
+                                ui.add_space(6.0);
+                                theme::multiline_field(ui, self.t("Toelichting", "Notes"), &mut wizard.notes, &pal, 2);
+                            });
                     });
                 });
 

@@ -6,14 +6,34 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-15
+
+### Added
+
+- **Extended customer details** in professional mode: private individual or
+  company, separate first and last name fields, company name, address, postal
+  code, city and country. The settings page, the statement wizard and the
+  edit dialog use the same fields.
+- On a company statement the company name is the primary line and the contact
+  person is shown below it as "T.a.v.". For a private customer the name is
+  the primary line.
+
 ### Changed
 
+- **Statement layout:** the FROM block and the BILLED TO block now have equal
+  columns, one on the left and one on the right, with the same heading, name
+  and address typography.
+- Database schema 8 adds the customer columns to `invoices`. Older statements
+  with only name, school and class keep their layout and are converted when
+  they are edited.
 - New PrintBill logo in the app, sidebar, window icon, executable icon,
   installer and all PDF statements. The Windows icon is cropped to remove
   excess padding, so the mark fills 82% of the icon at every size instead of
   about 41%. `scripts/make_logo.py` regenerates the assets with transparent
   rounded corners and native frames for 16, 20, 24, 32, 40, 48, 64, 128 and
   256 px.
+
+[1.1.0]: https://github.com/PrintBill/PrintBill-rs/releases/tag/v1
 
 ## [1.0.1] - 2026-12-15
 

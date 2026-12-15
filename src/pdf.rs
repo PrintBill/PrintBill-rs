@@ -658,10 +658,7 @@ impl<'a> Doc<'a> {
         width: f32,
         professional: bool,
     ) -> Option<f32> {
-        let has_recipient = !invoice.user_name.trim().is_empty()
-            || !invoice.school.trim().is_empty()
-            || !invoice.class_name.trim().is_empty();
-        if !has_recipient {
+        if !invoice.has_customer() {
             return None;
         }
         let heading = if professional {
@@ -670,19 +667,44 @@ impl<'a> Doc<'a> {
             self.t("VOOR", "PREPARED FOR")
         };
         self.text(heading, 6.6, x, top, Ink::MUTED, true);
-        let mut y = top - 5.6;
         let mut last = top;
-        if !invoice.user_name.trim().is_empty() {
-            let name = Self::fit(invoice.user_name.trim(), 10.8, true, width);
+
+        // Statements made before the structured customer fields keep the old
+        // name / school / class layout.
+        if invoice.uses_legacy_customer() {
+            let mut y = top - 5.6;
+            if !invoice.user_name.trim().is_empty() {
+                let name = Self::fit(invoice.user_name.trim(), 10.8, true, width);
+                self.text(&name, 10.8, x, y, Ink::NAVY, true);
+                last = y;
+                y -= 5.4;
+            }
+            for value in [invoice.school.trim(), invoice.class_name.trim()] {
+                if !value.is_empty() {
+                    last = self.draw_lines(value, 8.4, x, y, Ink::TEXT, false, width, 4.6);
+                    y = last - 4.6;
+                }
+            }
+            return Some(last);
+        }
+
+        // Same typography and rhythm as the sender block, mirrored on the right.
+        let mut y = top - 5.4;
+        let display = invoice.customer_display_name();
+        if !display.is_empty() {
+            let name = Self::fit(&display, 10.8, true, width);
             self.text(&name, 10.8, x, y, Ink::NAVY, true);
             last = y;
-            y -= 5.4;
+            y -= 5.0;
         }
-        for value in [invoice.school.trim(), invoice.class_name.trim()] {
-            if !value.is_empty() {
-                last = self.draw_lines(value, 8.4, x, y, Ink::TEXT, false, width, 4.6);
-                y = last - 4.6;
-            }
+        if let Some(person) = invoice.customer_contact_name() {
+            let line = format!("{} {}", self.t("T.a.v.", "Attn."), person);
+            last = self.draw_lines(&line, 8.2, x, y, Ink::TEXT, false, width, 4.4);
+            y = last - 4.4;
+        }
+        for line in invoice.customer_address_lines() {
+            last = self.draw_lines(&line, 8.2, x, y, Ink::TEXT, false, width, 4.4);
+            y = last - 4.4;
         }
         Some(last)
     }
@@ -765,10 +787,11 @@ pub fn generate(
     if invoice.document_number.trim().is_empty() {
         return Err("Het documentnummer ontbreekt.".to_string());
     }
-    let slug = if invoice.user_name.trim().is_empty() {
+    let customer_name = invoice.customer_display_name();
+    let slug = if customer_name.trim().is_empty() {
         String::new()
     } else {
-        format!("_{}", format::slugify(&invoice.user_name))
+        format!("_{}", format::slugify(&customer_name))
     };
     let word = match lang {
         Lang::Nl => "kostenafrekening",
@@ -835,8 +858,9 @@ pub fn generate(
             let body_top = PAGE_H - 46.0;
             let summary_bottom = doc.summary_strip(invoice, body_top);
             let party_top = summary_bottom - 8.5;
-            let party_width = 100.0;
-            let recipient_width = CONTENT_W - party_width - 8.0;
+            let party_gap = 8.0;
+            let party_width = (CONTENT_W - party_gap) / 2.0;
+            let recipient_width = party_width;
             let right_col = MARGIN + CONTENT_W - recipient_width;
             let mut last_party: Option<f32> = None;
             if profile.professional {
@@ -1082,17 +1106,48 @@ mod preview_tests {
         println!("personal-en: {}", path.display());
 
         let professional = professional_profile();
-        let mut professional_invoice = sample_invoice("PB-2026-008", 1, 294);
-        professional_invoice.school = "Hogeschool PXL".to_string();
-        professional_invoice.class_name = "3D-printen".to_string();
-        professional_invoice.project_name = "Behuizing".to_string();
-        professional_invoice.notes =
+        // Private customer in professional mode.
+        let mut private_invoice = sample_invoice("PB-2026-008", 1, 294);
+        private_invoice.user_name.clear();
+        private_invoice.customer_type = "private".to_string();
+        private_invoice.customer_first_name = "Sander".to_string();
+        private_invoice.customer_last_name = "Van Praet".to_string();
+        private_invoice.customer_address = "Kerkstraat 12".to_string();
+        private_invoice.customer_postal_code = "2000".to_string();
+        private_invoice.customer_city = "Antwerpen".to_string();
+        private_invoice.customer_country = "België".to_string();
+        private_invoice.project_name = "Behuizing".to_string();
+        private_invoice.notes =
             "Geprint in opdracht van de opleiding. Levering na goedkeuring.".to_string();
-        let path = generate(&professional_invoice, &single, &out, Lang::Nl, &professional).unwrap();
-        println!("professional-nl: {}", path.display());
-        professional_invoice.document_number = "PB-2026-009".to_string();
-        let path = generate(&professional_invoice, &single, &out, Lang::En, &professional).unwrap();
-        println!("professional-en: {}", path.display());
+        let path = generate(&private_invoice, &single, &out, Lang::Nl, &professional).unwrap();
+        println!("professional-private-nl: {}", path.display());
+        private_invoice.document_number = "PB-2026-009".to_string();
+        let path = generate(&private_invoice, &single, &out, Lang::En, &professional).unwrap();
+        println!("professional-private-en: {}", path.display());
+
+        // Company customer with a contact person in professional mode.
+        let mut company_invoice = private_invoice.clone();
+        company_invoice.document_number = "PB-2026-013".to_string();
+        company_invoice.customer_type = "company".to_string();
+        company_invoice.customer_company_name = "Voorbeeld Producties BV".to_string();
+        company_invoice.customer_first_name = "Elke".to_string();
+        company_invoice.customer_last_name = "De Vries".to_string();
+        company_invoice.customer_address = "Industrieweg 45 bus 3".to_string();
+        company_invoice.customer_postal_code = "9000".to_string();
+        company_invoice.customer_city = "Gent".to_string();
+        company_invoice.customer_country = "België".to_string();
+        let path = generate(&company_invoice, &single, &out, Lang::Nl, &professional).unwrap();
+        println!("professional-company-nl: {}", path.display());
+        company_invoice.document_number = "PB-2026-014".to_string();
+        let path = generate(&company_invoice, &single, &out, Lang::En, &professional).unwrap();
+        println!("professional-company-en: {}", path.display());
+
+        // Old statement with only name / school / class must keep working.
+        let mut legacy_invoice = sample_invoice("PB-2026-015", 1, 294);
+        legacy_invoice.school = "Hogeschool PXL".to_string();
+        legacy_invoice.class_name = "3D-printen".to_string();
+        let path = generate(&legacy_invoice, &single, &out, Lang::Nl, &professional).unwrap();
+        println!("professional-legacy-nl: {}", path.display());
 
         // Personal without optional fields must not show a label for them.
         let mut empty = sample_invoice("PB-2026-010", 1, 294);

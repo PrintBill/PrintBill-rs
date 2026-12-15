@@ -58,6 +58,14 @@ CREATE TABLE IF NOT EXISTS invoices (
     user_name TEXT NOT NULL DEFAULT '',
     school TEXT NOT NULL DEFAULT '',
     class_name TEXT NOT NULL DEFAULT '',
+    customer_type TEXT NOT NULL DEFAULT '',
+    customer_company_name TEXT NOT NULL DEFAULT '',
+    customer_first_name TEXT NOT NULL DEFAULT '',
+    customer_last_name TEXT NOT NULL DEFAULT '',
+    customer_address TEXT NOT NULL DEFAULT '',
+    customer_postal_code TEXT NOT NULL DEFAULT '',
+    customer_city TEXT NOT NULL DEFAULT '',
+    customer_country TEXT NOT NULL DEFAULT '',
     project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
     project_name TEXT NOT NULL DEFAULT '',
     print_count INTEGER NOT NULL DEFAULT 0,
@@ -238,14 +246,14 @@ impl Db {
             .conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap_or(0);
-        if version > 7 {
+        if version > 8 {
             return Err("De database is gemaakt met een nieuwere versie van PrintBill.".to_string());
         }
         self.conn
             .execute_batch(SCHEMA)
             .map_err(|e| format!("Database initialiseren mislukt: {e}"))?;
 
-        let additions: [(&str, &str, &str); 15] = [
+        let additions: [(&str, &str, &str); 23] = [
             ("filament_profiles", "filament_id", "TEXT NOT NULL DEFAULT ''"),
             ("filament_profiles", "price_set", "INTEGER NOT NULL DEFAULT 0"),
             ("filament_profiles", "auto_created", "INTEGER NOT NULL DEFAULT 0"),
@@ -260,6 +268,14 @@ impl Db {
             ("invoices", "status", "TEXT NOT NULL DEFAULT 'definitief'"),
             ("invoices", "updated_at", "TEXT NOT NULL DEFAULT ''"),
             ("invoices", "pdf_layout", "TEXT NOT NULL DEFAULT 'multi_page'"),
+            ("invoices", "customer_type", "TEXT NOT NULL DEFAULT ''"),
+            ("invoices", "customer_company_name", "TEXT NOT NULL DEFAULT ''"),
+            ("invoices", "customer_first_name", "TEXT NOT NULL DEFAULT ''"),
+            ("invoices", "customer_last_name", "TEXT NOT NULL DEFAULT ''"),
+            ("invoices", "customer_address", "TEXT NOT NULL DEFAULT ''"),
+            ("invoices", "customer_postal_code", "TEXT NOT NULL DEFAULT ''"),
+            ("invoices", "customer_city", "TEXT NOT NULL DEFAULT ''"),
+            ("invoices", "customer_country", "TEXT NOT NULL DEFAULT ''"),
             ("prints", "selected_from_status", "TEXT NOT NULL DEFAULT ''"),
         ];
         for (table, column, definition) in additions {
@@ -281,7 +297,7 @@ impl Db {
         self.upgrade_print_hashes()?;
 
         self.conn
-            .execute_batch("PRAGMA user_version = 7")
+            .execute_batch("PRAGMA user_version = 8")
             .map_err(|e| format!("Database bijwerken mislukt: {e}"))?;
         Ok(())
     }
@@ -1148,10 +1164,12 @@ PRAGMA foreign_keys = ON;
         }
         tx.execute(
             "INSERT INTO invoices(document_number, invoice_type, pdf_layout, created_at, user_name, school,
-             class_name, project_id, project_name, print_count, total_grams, total_time_seconds,
+             class_name, customer_type, customer_company_name, customer_first_name, customer_last_name,
+             customer_address, customer_postal_code, customer_city, customer_country,
+             project_id, project_name, print_count, total_grams, total_time_seconds,
              material_cost_cents, energy_cost_cents, machine_cost_cents, extra_cost_cents, total_cents,
              pdf_path, notes, include_material, include_electricity, include_machine, include_extra,
-             status, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+             status, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             params![
                 invoice.document_number,
                 invoice.invoice_type,
@@ -1160,6 +1178,14 @@ PRAGMA foreign_keys = ON;
                 invoice.user_name,
                 invoice.school,
                 invoice.class_name,
+                invoice.customer_type,
+                invoice.customer_company_name,
+                invoice.customer_first_name,
+                invoice.customer_last_name,
+                invoice.customer_address,
+                invoice.customer_postal_code,
+                invoice.customer_city,
+                invoice.customer_country,
                 invoice.project_id,
                 invoice.project_name,
                 invoice.print_count,
@@ -1209,7 +1235,7 @@ PRAGMA foreign_keys = ON;
         let mut values: Vec<String> = Vec::new();
         if !search.trim().is_empty() {
             sql.push_str(
-                " WHERE document_number LIKE ?1 OR user_name LIKE ?1 OR school LIKE ?1 OR class_name LIKE ?1 OR project_name LIKE ?1",
+                " WHERE document_number LIKE ?1 OR user_name LIKE ?1 OR school LIKE ?1 OR class_name LIKE ?1 OR customer_company_name LIKE ?1 OR customer_first_name LIKE ?1 OR customer_last_name LIKE ?1 OR customer_address LIKE ?1 OR customer_city LIKE ?1 OR project_name LIKE ?1",
             );
             values.push(like);
         }
@@ -1279,13 +1305,27 @@ PRAGMA foreign_keys = ON;
             .map_err(|e| e.to_string())?;
         insert_invoice_items(&tx, id, items)?;
         tx.execute(
-            "UPDATE invoices SET invoice_type=?, pdf_layout=?, project_id=?, project_name=?, print_count=?,
+            "UPDATE invoices SET invoice_type=?, pdf_layout=?, user_name=?, school=?, class_name=?,
+             customer_type=?, customer_company_name=?, customer_first_name=?, customer_last_name=?,
+             customer_address=?, customer_postal_code=?, customer_city=?, customer_country=?,
+             project_id=?, project_name=?, print_count=?,
              total_grams=?, total_time_seconds=?, material_cost_cents=?, energy_cost_cents=?, machine_cost_cents=?,
              extra_cost_cents=?, total_cents=?, pdf_path=?, notes=?, include_material=?, include_electricity=?,
              include_machine=?, include_extra=?, status=?, updated_at=? WHERE id=?",
             params![
                 if invoice.invoice_type.is_empty() { "single" } else { &invoice.invoice_type },
                 if invoice.pdf_layout.is_empty() { "multi_page" } else { &invoice.pdf_layout },
+                invoice.user_name,
+                invoice.school,
+                invoice.class_name,
+                invoice.customer_type,
+                invoice.customer_company_name,
+                invoice.customer_first_name,
+                invoice.customer_last_name,
+                invoice.customer_address,
+                invoice.customer_postal_code,
+                invoice.customer_city,
+                invoice.customer_country,
                 invoice.project_id,
                 invoice.project_name,
                 invoice.print_count,
@@ -1339,12 +1379,15 @@ PRAGMA foreign_keys = ON;
         let tx = self.conn.unchecked_transaction().map_err(|e| e.to_string())?;
         tx.execute(
             "INSERT INTO invoices(document_number, invoice_type, pdf_layout, created_at, user_name, school,
-             class_name, project_id, project_name, print_count, total_grams, total_time_seconds,
+             class_name, customer_type, customer_company_name, customer_first_name, customer_last_name,
+             customer_address, customer_postal_code, customer_city, customer_country,
+             project_id, project_name, print_count, total_grams, total_time_seconds,
              material_cost_cents, energy_cost_cents, machine_cost_cents, extra_cost_cents, total_cents,
              pdf_path, notes, include_material, include_electricity, include_machine, include_extra,
-             status, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+             status, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             params![
-                number, source.invoice_type, source.pdf_layout, stamp, "", "", "", source.project_id,
+                number, source.invoice_type, source.pdf_layout, stamp, "", "", "",
+                "", "", "", "", "", "", "", "", source.project_id,
                 source.project_name, source.print_count, source.total_grams, source.total_time_seconds,
                 source.material_cost_cents, source.energy_cost_cents, source.machine_cost_cents,
                 source.extra_cost_cents, source.total_cents, "",
@@ -1737,6 +1780,14 @@ fn row_to_invoice(row: &Row<'_>) -> rusqlite::Result<Invoice> {
         user_name: row.get("user_name")?,
         school: row.get("school")?,
         class_name: row.get("class_name")?,
+        customer_type: row.get::<_, Option<String>>("customer_type").ok().flatten().unwrap_or_default(),
+        customer_company_name: row.get::<_, Option<String>>("customer_company_name").ok().flatten().unwrap_or_default(),
+        customer_first_name: row.get::<_, Option<String>>("customer_first_name").ok().flatten().unwrap_or_default(),
+        customer_last_name: row.get::<_, Option<String>>("customer_last_name").ok().flatten().unwrap_or_default(),
+        customer_address: row.get::<_, Option<String>>("customer_address").ok().flatten().unwrap_or_default(),
+        customer_postal_code: row.get::<_, Option<String>>("customer_postal_code").ok().flatten().unwrap_or_default(),
+        customer_city: row.get::<_, Option<String>>("customer_city").ok().flatten().unwrap_or_default(),
+        customer_country: row.get::<_, Option<String>>("customer_country").ok().flatten().unwrap_or_default(),
         project_id: row.get("project_id").ok(),
         project_name: row.get("project_name")?,
         print_count: row.get("print_count")?,

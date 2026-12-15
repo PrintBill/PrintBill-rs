@@ -28,7 +28,7 @@ impl App {
         );
 
         ui.horizontal(|ui| {
-            let hint = self.t("Zoek op nummer, naam of school", "Search by number, name or school");
+            let hint = self.t("Zoek op nummer, naam of bedrijf", "Search by number, name or company");
             let response = ui.add(
                 egui::TextEdit::singleline(&mut self.invoice_search)
                     .hint_text(hint)
@@ -108,14 +108,17 @@ impl App {
                                             invoice_status(ui, &pal, invoice.status.as_str(), self.lang);
                                         });
                                     });
-                                    let customer = if invoice.user_name.trim().is_empty() {
-                                        if self.settings.is_professional() {
-                                            self.t("Geen naam", "No name").to_string()
+                                    let customer = {
+                                        let name = invoice.customer_display_name();
+                                        if name.trim().is_empty() {
+                                            if self.settings.is_professional() {
+                                                self.t("Geen naam", "No name").to_string()
+                                            } else {
+                                                self.t("Persoonlijk", "Personal").to_string()
+                                            }
                                         } else {
-                                            self.t("Persoonlijk", "Personal").to_string()
+                                            name
                                         }
-                                    } else {
-                                        invoice.user_name.clone()
                                     };
                                     ui.label(
                                         RichText::new(format!(
@@ -233,17 +236,26 @@ impl App {
                         );
                         invoice_status(ui, pal, &invoice.status, self.lang);
                     });
-                    let customer = if invoice.user_name.trim().is_empty() {
-                        if self.settings.is_professional() {
-                            self.t("Geen naam opgegeven", "No name given").to_string()
+                    let customer = {
+                        let name = invoice.customer_display_name();
+                        if name.trim().is_empty() {
+                            if self.settings.is_professional() {
+                                self.t("Geen naam opgegeven", "No name given").to_string()
+                            } else {
+                                self.t("Persoonlijke administratie", "Personal record").to_string()
+                            }
                         } else {
-                            self.t("Persoonlijke administratie", "Personal record").to_string()
+                            name
                         }
-                    } else {
-                        invoice.user_name.clone()
                     };
                     let mut line = customer;
                     if self.settings.is_professional() {
+                        if let Some(contact) = invoice.customer_contact_name() {
+                            line.push_str(&format!("  \u{00b7}  {}", contact));
+                        }
+                        for address_line in invoice.customer_address_lines() {
+                            line.push_str(&format!("  \u{00b7}  {}", address_line));
+                        }
                         if !invoice.school.trim().is_empty() {
                             line.push_str(&format!("  \u{00b7}  {}", invoice.school));
                         }

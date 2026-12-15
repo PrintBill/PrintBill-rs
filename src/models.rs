@@ -250,6 +250,15 @@ pub struct Invoice {
     pub user_name: String,
     pub school: String,
     pub class_name: String,
+    /// "private" or "company". Empty on old invoices made before schema 8.
+    pub customer_type: String,
+    pub customer_company_name: String,
+    pub customer_first_name: String,
+    pub customer_last_name: String,
+    pub customer_address: String,
+    pub customer_postal_code: String,
+    pub customer_city: String,
+    pub customer_country: String,
     pub project_id: Option<i64>,
     pub project_name: String,
     pub print_count: i64,
@@ -268,6 +277,138 @@ pub struct Invoice {
     pub include_machine: bool,
     pub include_extra: bool,
     pub items: Vec<InvoiceItem>,
+}
+
+impl Invoice {
+    pub fn is_company_customer(&self) -> bool {
+        self.customer_type.trim().eq_ignore_ascii_case("company")
+    }
+
+    /// "First Last" from the separate name fields.
+    pub fn customer_person_name(&self) -> String {
+        let first = self.customer_first_name.trim();
+        let last = self.customer_last_name.trim();
+        match (first.is_empty(), last.is_empty()) {
+            (false, false) => format!("{first} {last}"),
+            (false, true) => first.to_string(),
+            (true, false) => last.to_string(),
+            (true, true) => String::new(),
+        }
+    }
+
+    /// Primary customer name: the company name for a company, the person name
+    /// for a private customer. Falls back to the old name field.
+    pub fn customer_display_name(&self) -> String {
+        let company = self.customer_company_name.trim();
+        let person = self.customer_person_name();
+        if self.is_company_customer() {
+            if !company.is_empty() {
+                return company.to_string();
+            }
+            if !person.is_empty() {
+                return person;
+            }
+        } else {
+            if !person.is_empty() {
+                return person;
+            }
+            if !company.is_empty() {
+                return company.to_string();
+            }
+        }
+        self.user_name.trim().to_string()
+    }
+
+    /// Contact person, printed below the company name as "T.a.v.".
+    pub fn customer_contact_name(&self) -> Option<String> {
+        if !self.is_company_customer() || self.customer_company_name.trim().is_empty() {
+            return None;
+        }
+        let person = self.customer_person_name();
+        if person.is_empty() {
+            None
+        } else {
+            Some(person)
+        }
+    }
+
+    pub fn customer_address_lines(&self) -> Vec<String> {
+        let mut lines: Vec<String> = Vec::new();
+        for line in self.customer_address.lines() {
+            let line = line.trim();
+            if !line.is_empty() {
+                lines.push(line.to_string());
+            }
+        }
+        let city = format!(
+            "{} {}",
+            self.customer_postal_code.trim(),
+            self.customer_city.trim()
+        );
+        let city = city.trim();
+        if !city.is_empty() {
+            lines.push(city.to_string());
+        }
+        if !self.customer_country.trim().is_empty() {
+            lines.push(self.customer_country.trim().to_string());
+        }
+        lines
+    }
+
+    /// True when only the old name/school/class fields hold customer data.
+    pub fn uses_legacy_customer(&self) -> bool {
+        self.customer_type.trim().is_empty()
+            && self.customer_company_name.trim().is_empty()
+            && self.customer_person_name().is_empty()
+            && self.customer_address.trim().is_empty()
+            && self.customer_postal_code.trim().is_empty()
+            && self.customer_city.trim().is_empty()
+            && self.customer_country.trim().is_empty()
+    }
+
+    pub fn has_customer(&self) -> bool {
+        !self.customer_display_name().is_empty()
+            || !self.customer_address_lines().is_empty()
+            || !self.school.trim().is_empty()
+            || !self.class_name.trim().is_empty()
+    }
+
+    /// Move old name/school/class values into the structured customer fields so
+    /// the edit dialog and the PDF use one layout.
+    pub fn normalize_customer(&mut self) {
+        if !self.uses_legacy_customer() {
+            return;
+        }
+        let legacy_name = self.user_name.trim().to_string();
+        let school = self.school.trim().to_string();
+        let class_name = self.class_name.trim().to_string();
+        if legacy_name.is_empty() && school.is_empty() && class_name.is_empty() {
+            return;
+        }
+        self.customer_type = "private".to_string();
+        if !legacy_name.is_empty() {
+            match legacy_name.split_once(' ') {
+                Some((first, rest)) if !rest.trim().is_empty() => {
+                    self.customer_first_name = first.trim().to_string();
+                    self.customer_last_name = rest.trim().to_string();
+                }
+                _ => self.customer_first_name = legacy_name,
+            }
+        }
+        let mut legacy_lines: Vec<String> = Vec::new();
+        if !school.is_empty() {
+            legacy_lines.push(school);
+        }
+        if !class_name.is_empty() {
+            legacy_lines.push(class_name);
+        }
+        if !legacy_lines.is_empty() {
+            self.customer_address = legacy_lines.join("\n");
+        }
+        self.user_name.clear();
+        self.school.clear();
+        self.class_name.clear();
+    }
 }
 
 #[derive(Clone, Debug, Default)]

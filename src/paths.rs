@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-pub const APP_VERSION: &str = "1.0.1";
+pub const APP_VERSION: &str = "1.1.0";
 
 /// Data folder of PrintBill 1.x and 2.0.0. It is copied once to the new
 /// location and then left in place as a safety copy.

@@ -43,6 +43,15 @@ pub struct AppSettings {
     pub company_iban: String,
     pub company_bic: String,
     pub company_footer: String,
+    /// "private" or "company": default customer type for new statements.
+    pub customer_type: String,
+    pub customer_company_name: String,
+    pub customer_first_name: String,
+    pub customer_last_name: String,
+    pub customer_address: String,
+    pub customer_postal_code: String,
+    pub customer_city: String,
+    pub customer_country: String,
 }
 
 impl AppSettings {
@@ -84,6 +93,14 @@ impl AppSettings {
             company_iban: String::new(),
             company_bic: String::new(),
             company_footer: String::new(),
+            customer_type: "private".to_string(),
+            customer_company_name: String::new(),
+            customer_first_name: String::new(),
+            customer_last_name: String::new(),
+            customer_address: String::new(),
+            customer_postal_code: String::new(),
+            customer_city: String::new(),
+            customer_country: String::new(),
         }
     }
 
@@ -190,6 +207,14 @@ impl AppSettings {
         text!(company_iban);
         text!(company_bic);
         text!(company_footer);
+        text!(customer_type);
+        text!(customer_company_name);
+        text!(customer_first_name);
+        text!(customer_last_name);
+        text!(customer_address);
+        text!(customer_postal_code);
+        text!(customer_city);
+        text!(customer_country);
 
         if self.import_folder.trim().is_empty() {
             self.import_folder = db_paths().incoming().display().to_string();
@@ -211,6 +236,25 @@ impl AppSettings {
         }
         if self.ui_theme.trim().is_empty() {
             self.ui_theme = "light".to_string();
+        }
+        if self.customer_type.trim().is_empty() {
+            self.customer_type = "private".to_string();
+        }
+        // Old databases only had one customer name. Split it once into the
+        // separate first and last name fields.
+        if self.customer_first_name.trim().is_empty()
+            && self.customer_last_name.trim().is_empty()
+        {
+            let legacy = self.user_name.trim().to_string();
+            if !legacy.is_empty() {
+                match legacy.split_once(' ') {
+                    Some((first, rest)) if !rest.trim().is_empty() => {
+                        self.customer_first_name = first.trim().to_string();
+                        self.customer_last_name = rest.trim().to_string();
+                    }
+                    _ => self.customer_first_name = legacy,
+                }
+            }
         }
         // The old app used a teal accent. Move those databases to the new logo
         // blue once, so the new brand colour is the default style.
@@ -276,6 +320,14 @@ impl AppSettings {
         put!(company_iban);
         put!(company_bic);
         put!(company_footer);
+        put!(customer_type);
+        put!(customer_company_name);
+        put!(customer_first_name);
+        put!(customer_last_name);
+        put!(customer_address);
+        put!(customer_postal_code);
+        put!(customer_city);
+        put!(customer_country);
         db.set_settings(&payload)
     }
 }
