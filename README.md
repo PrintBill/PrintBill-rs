@@ -29,11 +29,6 @@ employer or customer and get the money back — without a spreadsheet.
 
 Everything stays on your computer. No cloud, no account, no internet connection.
 
-> **This is the Rust edition of PrintBill and the recommended version for new
-> users.** It is the active edition, built with Rust and egui. The original
-> Python edition is in [PrintBill-py](https://github.com/PrintBill/PrintBill-py)
-> and receives bug fixes only.
-
 ## Why PrintBill?
 
 - **No more spreadsheet archaeology.** Import a sliced file and the weight,
@@ -95,8 +90,6 @@ included.
 
 The installer is not code signed. Windows SmartScreen can warn you. Check that
 the file comes from this repository, then choose **More info → Run anyway**.
-
-### Data from an older PrintBill
 
 The Rust edition uses `%LOCALAPPDATA%\PrintBill`. On the first start it copies
 data from the old `C:\PrintBill` folder and updates the stored paths. The old
@@ -208,11 +201,6 @@ Read [SECURITY.md](SECURITY.md) for the security policy.
 Read [CONTRIBUTING.md](CONTRIBUTING.md). This project follows the
 [Code of Conduct](CODE_OF_CONDUCT.md). Report security problems privately, as
 described in [SECURITY.md](SECURITY.md).
-
-## Related project
-
-- [PrintBill-py](https://github.com/PrintBill/PrintBill-py) - the original
-  Python/PySide6 edition. It is feature-complete and receives bug fixes only.
 
 ## License
 
