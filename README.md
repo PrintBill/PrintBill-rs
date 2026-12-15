@@ -54,7 +54,7 @@ internet connection.
 ## Install
 
 1. Open the [latest release](https://github.com/PrintBill/PrintBill-rs/releases/latest).
-2. Download `PrintBill-Setup-1.0.0.exe`.
+2. Download `PrintBill-Setup-1.0.1.exe`.
 3. Start the installer. The default program folder is
    `C:\Program Files\PrintBill`.
 4. Finish the installation. The app makes its own data folder in
@@ -88,7 +88,7 @@ target\release\printbill.exe
 ```
 
 The executable is `target\release\printbill.exe`. The icon and the version
-information (1.0.0.0) are added by `build.rs`.
+information (1.0.1.0) are added by `build.rs`.
 
 For a separate test folder:
 
@@ -118,7 +118,7 @@ installer\build_installer.bat
 
 It builds the release executable, copies the files to `dist\PrintBillRust` and
 compiles `installer\PrintBill.iss` with Inno Setup 6. The result is
-`dist\PrintBill-Setup-1.0.0.exe`.
+`dist\PrintBill-Setup-1.0.1.exe`.
 
 The program goes to Program Files, the data stays in `%LOCALAPPDATA%\PrintBill`,
 and the uninstaller asks whether to keep or delete your data.
@@ -195,4 +195,4 @@ Designed and built by Sander Van Praet.
 - Fonts: DejaVu Sans.
 - Logo: PrintBill.
 
-Version: **1.0.0**
+Version: **1.0.1**

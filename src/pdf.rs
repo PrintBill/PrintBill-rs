@@ -19,7 +19,6 @@ const PAGE_H: f32 = 297.0;
 const MARGIN: f32 = 18.0;
 const RIGHT: f32 = PAGE_W - MARGIN;
 const CONTENT_W: f32 = PAGE_W - 2.0 * MARGIN;
-const ROW_H: f32 = 16.5;
 const PER_PAGE: usize = 5;
 
 /// Business details for the PDF. Personal mode ignores all company fields.
@@ -71,39 +70,6 @@ impl PdfProfile {
         lines
     }
 
-    fn contact_line(&self) -> String {
-        if !self.professional {
-            return String::new();
-        }
-        let mut parts: Vec<String> = Vec::new();
-        for value in [
-            self.company_phone.trim().to_string(),
-            self.company_email.trim().to_string(),
-            self.company_website.trim().to_string(),
-        ] {
-            if !value.is_empty() {
-                parts.push(value);
-            }
-        }
-        parts.join("  \u{00b7}  ")
-    }
-
-    fn bank_line(&self) -> String {
-        if !self.professional {
-            return String::new();
-        }
-        let mut parts: Vec<String> = Vec::new();
-        if !self.company_vat.trim().is_empty() {
-            parts.push(format!("VAT/KvK {}", self.company_vat.trim()));
-        }
-        if !self.company_iban.trim().is_empty() {
-            parts.push(format!("IBAN {}", self.company_iban.trim()));
-        }
-        if !self.company_bic.trim().is_empty() {
-            parts.push(format!("BIC {}", self.company_bic.trim()));
-        }
-        parts.join("  \u{00b7}  ")
-    }
 }
 
 struct Ink;
@@ -310,116 +276,415 @@ impl<'a> Doc<'a> {
             Ink::MUTED,
             false,
         );
-        let bank = self.profile.bank_line();
-        if !bank.is_empty() {
-            self.text(&truncate(&bank, 120), 5.9, MARGIN, 5.8, Ink::MUTED, false);
-        }
     }
 
-    fn sender_block(&self, top: f32) -> f32 {
-        let mut y = top;
-        self.text(self.t("VAN", "FROM"), 6.6, MARGIN, y, Ink::MUTED, true);
-        y -= 5.4;
-        let name = self.profile.company_title("PrintBill");
-        self.text(&truncate(&name, 40), 10.6, MARGIN, y, Ink::NAVY, true);
-        y -= 5.2;
-        for line in self.profile.address_lines() {
-            self.text(&truncate(&line, 42), 8.0, MARGIN, y, Ink::TEXT, false);
-            y -= 4.4;
+    fn fit(text: &str, size: f32, bold: bool, max_width: f32) -> String {
+        if Self::width(text, size, bold) <= max_width {
+            return text.to_string();
         }
-        let contact = self.profile.contact_line();
-        if !contact.is_empty() {
-            self.text(&truncate(&contact, 90), 7.2, MARGIN, y, Ink::MUTED, false);
-            y -= 4.2;
+        let mut out = text.to_string();
+        while !out.is_empty() && Self::width(&format!("{out}..."), size, bold) > max_width {
+            out.pop();
         }
-        let bank = self.profile.bank_line();
-        if !bank.is_empty() {
-            self.text(&truncate(&bank, 100), 7.0, MARGIN, y, Ink::MUTED, false);
-            y -= 4.2;
-        }
-        y
+        format!("{}...", out.trim_end())
     }
 
-    fn recipient_block(&self, invoice: &Invoice, top: f32, professional: bool) -> f32 {
+    fn wrap_lines(text: &str, size: f32, bold: bool, max_width: f32) -> Vec<String> {
+        let mut lines: Vec<String> = Vec::new();
+        for paragraph in text.lines() {
+            let mut line = String::new();
+            for word in paragraph.split_whitespace() {
+                let candidate = if line.is_empty() {
+                    word.to_string()
+                } else {
+                    format!("{line} {word}")
+                };
+                if !line.is_empty() && Self::width(&candidate, size, bold) > max_width {
+                    lines.push(line);
+                    line = word.to_string();
+                } else {
+                    line = candidate;
+                }
+            }
+            if !line.is_empty() {
+                lines.push(line);
+            }
+        }
+        lines
+    }
+
+    fn draw_lines(
+        &self,
+        text: &str,
+        size: f32,
+        x: f32,
+        y: f32,
+        color: (f32, f32, f32),
+        bold: bool,
+        max_width: f32,
+        line_height: f32,
+    ) -> f32 {
+        let mut baseline = y;
+        let mut last = y;
+        for raw in Self::wrap_lines(text, size, bold, max_width) {
+            let line = Self::fit(&raw, size, bold, max_width);
+            self.text(&line, size, x, baseline, color, bold);
+            last = baseline;
+            baseline -= line_height;
+        }
+        last
+    }
+
+    fn summary_strip(&self, invoice: &Invoice, top: f32) -> f32 {
+        let height = 21.0;
+        let bottom = top - height;
+        self.rect(MARGIN, bottom, CONTENT_W, height, Ink::LIGHT);
+        self.rect(MARGIN, bottom, 2.4, height, Ink::ACCENT);
+
+        let project = invoice.project_name.trim();
+        let has_project = !project.is_empty();
+        let mut cells: Vec<(&str, String, bool)> = vec![
+            (self.t("DOCUMENT", "DOCUMENT"), invoice.document_number.clone(), false),
+            (self.t("DATUM", "DATE"), format::date(&invoice.created_at), false),
+            (self.t("PRINTS", "PRINTS"), invoice.print_count.to_string(), false),
+        ];
+        if has_project {
+            cells.push((self.t("PROJECT", "PROJECT"), project.to_string(), false));
+        }
+        cells.push((self.t("TOTAAL", "TOTAL"), format::money(invoice.total_cents), true));
+
+        let widths: Vec<f32> = if has_project {
+            vec![40.0, 34.0, 22.0, 40.0, 38.0]
+        } else {
+            vec![50.0, 42.0, 30.0, 52.0]
+        };
+        let label_y = top - 7.1;
+        let value_y = top - 14.9;
+        let mut x = MARGIN;
+        for (index, ((label, value, is_total), width)) in
+            cells.iter().zip(widths.iter()).enumerate()
+        {
+            if index > 0 {
+                self.rect(x - 0.125, bottom + 5.0, 0.25, height - 10.0, Ink::BORDER);
+            }
+            let max_text = width - 11.0;
+            let value_size = if *is_total { 11.2 } else { 9.8 };
+            let value_color = if *is_total { Ink::ACCENT } else { Ink::NAVY };
+            self.text(
+                &Self::fit(label, 6.4, true, max_text),
+                6.4,
+                x + 7.0,
+                label_y,
+                Ink::MUTED,
+                true,
+            );
+            self.text(
+                &Self::fit(value, value_size, true, max_text),
+                value_size,
+                x + 7.0,
+                value_y,
+                value_color,
+                true,
+            );
+            x += width;
+        }
+        bottom
+    }
+
+    fn labeled_row(
+        &self,
+        label: &str,
+        value: &str,
+        x: f32,
+        y: f32,
+        label_w: f32,
+        value_size: f32,
+        value_bold: bool,
+        value_color: (f32, f32, f32),
+        max_width: f32,
+        line_height: f32,
+    ) -> f32 {
+        self.text(
+            &Self::fit(label, 6.2, true, label_w - 2.0),
+            6.2,
+            x,
+            y,
+            Ink::MUTED,
+            true,
+        );
+        self.draw_lines(
+            value,
+            value_size,
+            x + label_w,
+            y,
+            value_color,
+            value_bold,
+            max_width - label_w,
+            line_height,
+        )
+    }
+
+    fn sender_block(&self, top: f32, width: f32) -> f32 {
+        self.text(self.t("VAN", "FROM"), 6.6, MARGIN, top, Ink::MUTED, true);
+        let name_y = top - 5.4;
+        let name = Self::fit(&self.profile.company_title("PrintBill"), 10.8, true, width);
+        self.text(&name, 10.8, MARGIN, name_y, Ink::NAVY, true);
+        let mut last = name_y;
+        let address = self.profile.address_lines();
+        if !address.is_empty() {
+            let mut y = name_y - 5.0;
+            for line in &address {
+                last = self.draw_lines(line, 8.2, MARGIN, y, Ink::TEXT, false, width, 4.4);
+                y = last - 4.4;
+            }
+        }
+        let mut next_base = if address.is_empty() {
+            name_y - 5.0
+        } else {
+            last - 4.4
+        };
+        let label_w = 27.0;
+        let mut contact_rows: Vec<(&str, String)> = Vec::new();
+        if !self.profile.company_phone.trim().is_empty() {
+            contact_rows.push((
+                self.t("Tel.", "Phone"),
+                self.profile.company_phone.trim().to_string(),
+            ));
+        }
+        if !self.profile.company_email.trim().is_empty() {
+            contact_rows.push((
+                self.t("E-mail", "Email"),
+                self.profile.company_email.trim().to_string(),
+            ));
+        }
+        if !self.profile.company_website.trim().is_empty() {
+            contact_rows.push((
+                self.t("Website", "Website"),
+                self.profile.company_website.trim().to_string(),
+            ));
+        }
+        if !contact_rows.is_empty() {
+            next_base -= 1.4;
+            for (index, (label, value)) in contact_rows.iter().enumerate() {
+                if index > 0 {
+                    next_base = last - 4.1;
+                }
+                last = self.labeled_row(
+                    label,
+                    value,
+                    MARGIN,
+                    next_base,
+                    label_w,
+                    7.2,
+                    false,
+                    Ink::TEXT,
+                    width,
+                    4.1,
+                );
+            }
+            next_base = last - 4.1;
+        }
+        let vat = self.profile.company_vat.trim();
+        if !vat.is_empty() {
+            next_base -= 1.6;
+            last = self.labeled_row(
+                self.t("BTW/KvK", "VAT/Company no."),
+                vat,
+                MARGIN,
+                next_base,
+                label_w,
+                7.4,
+                true,
+                Ink::NAVY,
+                width,
+                4.1,
+            );
+        }
+        last
+    }
+
+    fn payment_details(&self, invoice: &Invoice, top: f32) -> f32 {
+        let number = invoice.document_number.trim();
+        let instruction = match self.lang {
+            Lang::Nl => format!(
+                "Te betalen binnen 14 dagen, onder vermelding van factuurnummer {number}."
+            ),
+            Lang::En => format!(
+                "Payable within 14 days, stating invoice number {number}."
+            ),
+        };
+        let due_date = crate::format::parse_datetime(&invoice.created_at)
+            .map(|value| (value + chrono::Duration::days(14)).format("%d-%m-%Y").to_string());
+
+        let panel_x = MARGIN;
+        let panel_w = CONTENT_W;
+        let pad_x = 7.0;
+        let left_x = panel_x + pad_x;
+        let right_col_w = 62.0;
+        let divider_x = panel_x + panel_w - right_col_w;
+        let has_bank = !self.profile.company_iban.trim().is_empty()
+            || !self.profile.company_bic.trim().is_empty();
+        let left_w = if has_bank {
+            divider_x - left_x - 4.0
+        } else {
+            panel_w - 2.0 * pad_x
+        };
+        let bank_x = divider_x + 6.0;
+        let bank_w = panel_x + panel_w - pad_x - bank_x;
+
+        let heading_y = top - 5.0;
+        let content_y = top - 9.8;
+        let instruction_lines = Self::wrap_lines(&instruction, 7.0, false, left_w - 2.0);
+        let instruction_count = instruction_lines.len().max(1) as f32;
+        let instruction_last = content_y - (instruction_count - 1.0) * 4.0;
+        let due_y = due_date
+            .as_ref()
+            .map(|_| instruction_last - 4.4);
+        let left_last = due_y.unwrap_or(instruction_last);
+
+        let mut bank_plan: Vec<(&str, Vec<String>)> = Vec::new();
+        if !self.profile.company_iban.trim().is_empty() {
+            bank_plan.push((
+                "IBAN",
+                Self::wrap_lines(
+                    self.profile.company_iban.trim(),
+                    7.4,
+                    true,
+                    bank_w - 14.0,
+                ),
+            ));
+        }
+        if !self.profile.company_bic.trim().is_empty() {
+            bank_plan.push((
+                "BIC",
+                Self::wrap_lines(
+                    self.profile.company_bic.trim(),
+                    7.4,
+                    true,
+                    bank_w - 14.0,
+                ),
+            ));
+        }
+        let mut bank_draw: Vec<(&str, Vec<String>, f32)> = Vec::new();
+        let mut bank_last = content_y;
+        let mut bank_y = content_y;
+        for (index, (label, lines)) in bank_plan.iter().enumerate() {
+            if index > 0 {
+                bank_y = bank_last - 4.5;
+            }
+            bank_draw.push((label, lines.clone(), bank_y));
+            bank_last = bank_y - (lines.len().max(1) as f32 - 1.0) * 4.0;
+        }
+        let bottom_baseline = if has_bank && bank_last < left_last {
+            bank_last
+        } else {
+            left_last
+        };
+        let height = top - bottom_baseline + 4.2;
+        let bottom = top - height;
+        self.rect(panel_x, bottom, panel_w, height, Ink::LIGHT);
+        self.text(
+            self.t("BETAALGEGEVENS", "PAYMENT DETAILS"),
+            6.2,
+            left_x,
+            heading_y,
+            Ink::MUTED,
+            true,
+        );
+        let mut y = content_y;
+        for line in &instruction_lines {
+            self.text(
+                &Self::fit(line, 7.0, false, left_w - 2.0),
+                7.0,
+                left_x,
+                y,
+                Ink::TEXT,
+                false,
+            );
+            y -= 4.0;
+        }
+        if let Some(due) = due_date {
+            let due_y = due_y.unwrap_or(content_y);
+            self.text(
+                self.t("Vervaldatum", "Due date"),
+                6.2,
+                left_x,
+                due_y,
+                Ink::MUTED,
+                true,
+            );
+            self.text(&due, 7.3, left_x + 22.0, due_y, Ink::NAVY, true);
+        }
+        if has_bank {
+            self.rect(
+                divider_x - 0.125,
+                bottom + 4.0,
+                0.25,
+                height - 8.0,
+                Ink::BORDER,
+            );
+            self.text(
+                self.t("BANKGEGEVENS", "BANK DETAILS"),
+                6.2,
+                bank_x,
+                heading_y,
+                Ink::MUTED,
+                true,
+            );
+            for (label, lines, start_y) in bank_draw {
+                self.text(label, 6.2, bank_x, start_y, Ink::MUTED, true);
+                let mut line_y = start_y;
+                for line in lines {
+                    self.text(
+                        &Self::fit(&line, 7.4, true, bank_w - 14.0),
+                        7.4,
+                        bank_x + 14.0,
+                        line_y,
+                        Ink::NAVY,
+                        true,
+                    );
+                    line_y -= 4.0;
+                }
+            }
+        }
+        bottom
+    }
+
+    fn recipient_block(
+        &self,
+        invoice: &Invoice,
+        top: f32,
+        x: f32,
+        width: f32,
+        professional: bool,
+    ) -> Option<f32> {
         let has_recipient = !invoice.user_name.trim().is_empty()
             || !invoice.school.trim().is_empty()
-            || !invoice.class_name.trim().is_empty()
-            || !invoice.project_name.trim().is_empty();
+            || !invoice.class_name.trim().is_empty();
         if !has_recipient {
-            return top;
+            return None;
         }
-        let mut y = top;
         let heading = if professional {
             self.t("FACTUUR AAN", "BILLED TO")
         } else {
             self.t("VOOR", "PREPARED FOR")
         };
-        self.text(heading, 6.6, MARGIN, y, Ink::MUTED, true);
-        y -= 5.4;
+        self.text(heading, 6.6, x, top, Ink::MUTED, true);
+        let mut y = top - 5.6;
+        let mut last = top;
         if !invoice.user_name.trim().is_empty() {
-            self.text(&truncate(invoice.user_name.trim(), 40), 10.6, MARGIN, y, Ink::NAVY, true);
-            y -= 5.2;
+            let name = Self::fit(invoice.user_name.trim(), 10.8, true, width);
+            self.text(&name, 10.8, x, y, Ink::NAVY, true);
+            last = y;
+            y -= 5.4;
         }
-        if !invoice.school.trim().is_empty() {
-            self.text(&truncate(invoice.school.trim(), 48), 8.2, MARGIN, y, Ink::TEXT, false);
-            y -= 4.4;
+        for value in [invoice.school.trim(), invoice.class_name.trim()] {
+            if !value.is_empty() {
+                last = self.draw_lines(value, 8.4, x, y, Ink::TEXT, false, width, 4.6);
+                y = last - 4.6;
+            }
         }
-        if !invoice.class_name.trim().is_empty() {
-            self.text(&truncate(invoice.class_name.trim(), 48), 8.2, MARGIN, y, Ink::TEXT, false);
-            y -= 4.4;
-        }
-        if !invoice.project_name.trim().is_empty() {
-            self.text(
-                &truncate(
-                    &format!("{}: {}", self.t("Project", "Project"), invoice.project_name.trim()),
-                    50,
-                ),
-                7.4,
-                MARGIN,
-                y,
-                Ink::MUTED,
-                false,
-            );
-            y -= 4.0;
-        }
-        y
-    }
-
-    fn meta_card(&self, invoice: &Invoice, top: f32) -> f32 {
-        let width = 64.0;
-        let x = RIGHT - width;
-        let has_project = !invoice.project_name.trim().is_empty();
-        let rows = if has_project { 5 } else { 4 };
-        let height = rows as f32 * 7.0 + 8.0;
-        self.rect(x, top - height, width, height, Ink::LIGHT);
-        self.rect(x, top - height, 2.2, height, Ink::ACCENT);
-        let mut y = top - 7.5;
-        let label = |text: &str, y: f32| self.text(text, 6.4, x + 7.0, y, Ink::MUTED, true);
-        let value = |text: &str, y: f32| self.right(text, 8.2, x + width - 6.0, y, Ink::TEXT, false);
-        label(self.t("DOCUMENT", "DOCUMENT"), y);
-        value(&invoice.document_number, y);
-        y -= 7.0;
-        label(self.t("DATUM", "DATE"), y);
-        value(&format::date(&invoice.created_at), y);
-        y -= 7.0;
-        label(self.t("PRINTS", "PRINTS"), y);
-        value(&invoice.print_count.to_string(), y);
-        y -= 7.0;
-        if has_project {
-            label(self.t("PROJECT", "PROJECT"), y);
-            value(&truncate(invoice.project_name.trim(), 22), y);
-            y -= 7.0;
-        }
-        label(self.t("TOTAAL", "TOTAL"), y);
-        self.right(
-            &format::money(invoice.total_cents),
-            9.5,
-            x + width - 6.0,
-            y,
-            Ink::ACCENT,
-            true,
-        );
-        top - height
+        Some(last)
     }
 
     fn thumbnail(&self, path: &str, x: f32, y: f32, size: f32) -> bool {
@@ -452,33 +717,6 @@ impl<'a> Doc<'a> {
         );
         true
     }
-}
-
-fn truncate(value: &str, max: usize) -> String {
-    if value.chars().count() > max {
-        format!("{}...", value.chars().take(max.saturating_sub(3)).collect::<String>())
-    } else {
-        value.to_string()
-    }
-}
-
-fn wrap_words(value: &str, max: usize) -> Vec<String> {
-    let mut lines = Vec::new();
-    let mut line = String::new();
-    for word in value.split_whitespace() {
-        if !line.is_empty() && line.chars().count() + word.chars().count() + 1 > max {
-            lines.push(line);
-            line = String::new();
-        }
-        if !line.is_empty() {
-            line.push(' ');
-        }
-        line.push_str(word);
-    }
-    if !line.is_empty() {
-        lines.push(line);
-    }
-    lines
 }
 
 fn load_logo() -> Option<::image::DynamicImage> {
@@ -572,10 +810,16 @@ pub fn generate(
         total_pages: 1,
     };
 
+    let has_professional_notes = profile.professional
+        && (!invoice.notes.trim().is_empty() || !profile.company_footer.trim().is_empty());
+    let mut per_page = PER_PAGE;
+    if has_professional_notes && items.len() >= 4 && items.len() <= PER_PAGE {
+        per_page = items.len() - 1;
+    }
     let chunks: Vec<&[InvoiceItem]> = if items.is_empty() {
         vec![&[]]
     } else {
-        items.chunks(PER_PAGE).collect()
+        items.chunks(per_page).collect()
     };
     let total_pages = chunks.len();
     doc.total_pages = total_pages;
@@ -586,30 +830,41 @@ pub fn generate(
         } else {
             doc.header(invoice, false);
         }
-        let body_top = PAGE_H - 46.0;
         let mut y;
         if index == 0 {
-            let meta_bottom = doc.meta_card(invoice, body_top);
-            let mut left_y = body_top;
+            let body_top = PAGE_H - 46.0;
+            let summary_bottom = doc.summary_strip(invoice, body_top);
+            let party_top = summary_bottom - 8.5;
+            let party_width = 100.0;
+            let recipient_width = CONTENT_W - party_width - 8.0;
+            let right_col = MARGIN + CONTENT_W - recipient_width;
+            let mut last_party: Option<f32> = None;
             if profile.professional {
-                left_y = doc.sender_block(left_y);
-                left_y -= 7.0;
+                last_party = Some(doc.sender_block(party_top, party_width));
+                if let Some(recipient_last) =
+                    doc.recipient_block(invoice, party_top, right_col, recipient_width, true)
+                {
+                    last_party = Some(
+                        last_party.map_or(recipient_last, |value| value.min(recipient_last)),
+                    );
+                }
+            } else if let Some(recipient_last) =
+                doc.recipient_block(invoice, party_top, MARGIN, party_width, false)
+            {
+                last_party = Some(recipient_last);
             }
-            left_y = doc.recipient_block(invoice, left_y, profile.professional);
-            y = left_y.min(meta_bottom) - 10.0;
+            y = match last_party {
+                Some(last) => last - 10.0,
+                None => summary_bottom - 12.5,
+            };
             doc.text(doc.t("Specificatie", "Details"), 12.0, MARGIN, y, Ink::NAVY, true);
-            doc.right(
-                &format!(
-                    "{} {}",
-                    invoice.print_count,
-                    doc.t("prints", "prints")
-                ),
-                7.4,
-                RIGHT,
-                y,
-                Ink::MUTED,
-                false,
-            );
+            let count = invoice.print_count;
+            let unit = if count == 1 {
+                doc.t("print", "print")
+            } else {
+                doc.t("prints", "prints")
+            };
+            doc.right(&format!("{count} {unit}"), 7.4, RIGHT, y, Ink::MUTED, false);
             y -= 7.0;
         } else {
             y = PAGE_H - 34.0;
@@ -620,62 +875,58 @@ pub fn generate(
         // Specification table. The preview sits inside the description cell,
         // so the numeric columns stay aligned like a real invoice.
         doc.rect(MARGIN, y - 9.5, CONTENT_W, 9.5, Ink::NAVY);
-        doc.text("#", 6.6, MARGIN + 2.5, y - 6.2, Ink::WHITE, true);
+        doc.text("#", 6.6, MARGIN + 2.5, y - 5.6, Ink::WHITE, true);
         doc.text(
             doc.t("OMSCHRIJVING", "DESCRIPTION"),
             6.4,
             MARGIN + 12.5,
-            y - 6.2,
+            y - 5.6,
             Ink::WHITE,
             true,
         );
-        doc.right(doc.t("GEWICHT", "WEIGHT"), 6.4, MARGIN + 122.0, y - 6.2, Ink::WHITE, true);
-        doc.right(doc.t("TIJD", "TIME"), 6.4, MARGIN + 144.0, y - 6.2, Ink::WHITE, true);
-        doc.right(doc.t("AANTAL", "QTY"), 6.4, MARGIN + 156.0, y - 6.2, Ink::WHITE, true);
-        doc.right(doc.t("BEDRAG", "AMOUNT"), 6.4, RIGHT - 3.0, y - 6.2, Ink::WHITE, true);
+        doc.right(doc.t("GEWICHT", "WEIGHT"), 6.4, MARGIN + 122.0, y - 5.6, Ink::WHITE, true);
+        doc.right(doc.t("TIJD", "TIME"), 6.4, MARGIN + 144.0, y - 5.6, Ink::WHITE, true);
+        doc.right(doc.t("AANTAL", "QTY"), 6.4, MARGIN + 156.0, y - 5.6, Ink::WHITE, true);
+        doc.right(doc.t("BEDRAG", "AMOUNT"), 6.4, RIGHT - 3.0, y - 5.6, Ink::WHITE, true);
         y -= 9.5;
 
         if chunk.is_empty() {
-            doc.text(doc.t("Geen prints in deze afrekening.", "No prints in this statement."), 9.0, MARGIN, y, Ink::MUTED, false);
-            y -= 10.0;
+            doc.text(doc.t("Geen prints in deze afrekening.", "No prints in this statement."), 9.0, MARGIN, y - 8.0, Ink::MUTED, false);
+            y -= 15.0;
         }
 
         for (local, item) in chunk.iter().enumerate() {
-            let number = index * PER_PAGE + local + 1;
+            let number = index * per_page + local + 1;
             if local % 2 == 1 {
                 doc.rect(MARGIN, y - 15.0, CONTENT_W, 15.0, Ink::LIGHT);
             }
-            doc.text(&number.to_string(), 7.6, MARGIN + 2.5, y - 5.2, Ink::MUTED, false);
-            doc.rect(MARGIN + 12.5, y - 13.6, 11.0, 11.0, Ink::LIGHT);
-            if !doc.thumbnail(&item.thumbnail_path, MARGIN + 12.5, y - 13.6, 11.0) {
-                doc.text("3D", 5.2, MARGIN + 16.6, y - 9.5, Ink::MUTED, true);
+            doc.text(&number.to_string(), 7.6, MARGIN + 2.5, y - 8.4, Ink::MUTED, false);
+            doc.rect(MARGIN + 12.5, y - 13.0, 11.0, 11.0, Ink::LIGHT);
+            if !doc.thumbnail(&item.thumbnail_path, MARGIN + 12.5, y - 13.0, 11.0) {
+                doc.text("3D", 5.2, MARGIN + 16.7, y - 8.2, Ink::MUTED, true);
             }
-            let name = truncate(&item.print_name, 52);
-            let mut name_size = 8.3;
-            while name_size > 6.8 && Doc::width(&name, name_size, true) > 78.0 {
-                name_size -= 0.2;
+            let has_summary = !item.filament_summary.is_empty();
+            let name = Doc::fit(&item.print_name, 8.3, true, 80.0);
+            let name_y = if has_summary { y - 6.3 } else { y - 8.6 };
+            doc.text(&name, 8.3, MARGIN + 27.0, name_y, Ink::TEXT, true);
+            if has_summary {
+                let summary = Doc::fit(&item.filament_summary, 6.4, false, 82.0);
+                doc.text(&summary, 6.4, MARGIN + 27.0, y - 10.4, Ink::MUTED, false);
             }
-            doc.text(&name, name_size, MARGIN + 27.0, y - 5.2, Ink::TEXT, true);
-            if !item.filament_summary.is_empty() {
-                let summary = truncate(&item.filament_summary, 58);
-                doc.text(&summary, 6.4, MARGIN + 27.0, y - 9.4, Ink::MUTED, false);
-            }
-            doc.right(&format::grams(item.total_grams), 7.8, MARGIN + 122.0, y - 5.2, Ink::TEXT, false);
+            doc.right(&format::grams(item.total_grams), 7.8, MARGIN + 122.0, y - 8.5, Ink::TEXT, false);
             let item_time = match doc.lang {
                 Lang::Nl => format::duration(item.print_time_seconds),
                 Lang::En => format::duration_en(item.print_time_seconds),
             };
-            doc.right(&item_time, 7.8, MARGIN + 144.0, y - 5.2, Ink::TEXT, false);
-            doc.right(&item.quantity.to_string(), 7.8, MARGIN + 156.0, y - 5.2, Ink::TEXT, false);
-            doc.right(&format::money(item.total_cents), 8.3, RIGHT - 3.0, y - 5.2, Ink::NAVY, true);
+            doc.right(&item_time, 7.8, MARGIN + 144.0, y - 8.5, Ink::TEXT, false);
+            doc.right(&item.quantity.to_string(), 7.8, MARGIN + 156.0, y - 8.5, Ink::TEXT, false);
+            doc.right(&format::money(item.total_cents), 8.3, RIGHT - 3.0, y - 8.6, Ink::NAVY, true);
             doc.hline(MARGIN, RIGHT, y - 15.0, 0.3, Ink::BORDER);
             y -= 15.0;
         }
 
         if index + 1 == total_pages {
             y -= 8.0;
-            let box_w = 82.0;
-            let box_x = RIGHT - box_w;
             let mut rows: Vec<(&str, i64)> = Vec::new();
             rows.push((doc.t("Materialen", "Materials"), invoice.material_cost_cents));
             if invoice.include_electricity {
@@ -687,49 +938,57 @@ pub fn generate(
             if invoice.include_extra {
                 rows.push((doc.t("Overige kosten", "Other costs"), invoice.extra_cost_cents));
             }
-            let rows_h = rows.len() as f32 * 6.8;
-            let total_h = 13.0;
-            let box_h = rows_h + total_h;
-            doc.rect(box_x, y - box_h, box_w, box_h, Ink::LIGHT);
-            let mut line_y = y - 6.3;
+            let row_h = 8.0;
+            let top_pad = 2.5;
+            let bottom_pad = 1.0;
+            let total_h = 14.0;
+            let panel_h = top_pad + rows.len() as f32 * row_h + bottom_pad + total_h;
+            let total_bottom = y - panel_h;
+            doc.rect(MARGIN, total_bottom, CONTENT_W, panel_h, Ink::LIGHT);
             for (row_index, (label, amount)) in rows.iter().enumerate() {
-                doc.text(label, 7.7, box_x + 7.0, line_y, Ink::MUTED, false);
-                doc.right(&format::money(*amount), 7.8, RIGHT - 7.0, line_y, Ink::TEXT, false);
+                let row_top = y - top_pad - row_index as f32 * row_h;
+                let baseline = row_top - 5.0;
+                doc.text(label, 8.2, MARGIN + 8.0, baseline, Ink::MUTED, false);
+                doc.right(&format::money(*amount), 8.6, RIGHT - 8.0, baseline, Ink::TEXT, true);
                 if row_index + 1 < rows.len() {
-                    doc.hline(box_x + 7.0, RIGHT - 7.0, line_y - 2.6, 0.2, Ink::BORDER);
+                    doc.hline(MARGIN + 8.0, RIGHT - 8.0, row_top - row_h, 0.25, Ink::BORDER);
                 }
-                line_y -= 6.8;
             }
-            doc.rect(box_x, y - box_h, box_w, total_h, Ink::NAVY);
-            doc.text(doc.t("Totaal", "Total"), 9.0, box_x + 7.0, y - box_h + 5.0, Ink::WHITE, true);
+            doc.rect(MARGIN, total_bottom, CONTENT_W, total_h, Ink::NAVY);
+            doc.text(doc.t("Totaal", "Total"), 9.5, MARGIN + 8.0, total_bottom + 5.7, Ink::WHITE, true);
             doc.right(
                 &format::money(invoice.total_cents),
-                10.8,
-                RIGHT - 7.0,
-                y - box_h + 5.0,
+                12.0,
+                RIGHT - 8.0,
+                total_bottom + 5.5,
                 Ink::WHITE,
                 true,
             );
 
+            // Payment details sit directly below the total. Bank details are
+            // shown here only, so they are not repeated in the footer.
+            let payment_bottom = if profile.professional {
+                Some(doc.payment_details(invoice, total_bottom - 4.0))
+            } else {
+                None
+            };
+
             // Only the professional variant may print a user-provided note or
             // footer. Personal statements have no default thank-you line.
-            let mut note_y = y - 5.0;
+            let mut note_y = match payment_bottom {
+                Some(bottom) => bottom - 7.0,
+                None => total_bottom - 9.5,
+            };
             let note = invoice.notes.trim();
             if profile.professional && !note.is_empty() {
                 doc.text(doc.t("Toelichting", "Notes"), 6.8, MARGIN, note_y, Ink::MUTED, true);
-                note_y -= 5.4;
-                for line in wrap_words(note, 46) {
-                    doc.text(&line, 7.3, MARGIN, note_y, Ink::TEXT, false);
-                    note_y -= 4.5;
-                }
-                note_y -= 1.6;
+                note_y -= 5.8;
+                let last = doc.draw_lines(note, 7.5, MARGIN, note_y, Ink::TEXT, false, CONTENT_W, 4.6);
+                note_y = last - 4.6 - 2.2;
             }
             let footer_note = profile.company_footer.trim();
             if profile.professional && !footer_note.is_empty() {
-                for line in wrap_words(footer_note, 46) {
-                    doc.text(&line, 7.0, MARGIN, note_y, Ink::MUTED, false);
-                    note_y -= 4.3;
-                }
+                doc.draw_lines(footer_note, 7.2, MARGIN, note_y, Ink::MUTED, false, CONTENT_W, 4.4);
             }
         }
 
@@ -763,54 +1022,34 @@ mod preview_tests {
             total_grams: grams,
             print_time_seconds: 10260,
             material_cost_cents: cents,
-            total_cents: cents + 35,
+            total_cents: cents + 11,
             ..Default::default()
         }
     }
 
-    #[test]
-    fn render_preview_pdfs() {
-        let out = std::env::temp_dir().join("printbill-pdf-preview");
-        let _ = std::fs::remove_dir_all(&out);
-        std::fs::create_dir_all(&out).unwrap();
-        let items = vec![
-            item(1, "Envelope Base", 141.4, 294),
-            item(2, "Cable clip set (4 stuks)", 18.2, 44),
-            item(3, "Behuizing voor temperatuursensor met ventilatiegleuven", 62.5, 130),
-        ];
-        let mut invoice = Invoice {
-            document_number: "PB-2026-005".to_string(),
-            invoice_type: "combined".to_string(),
+    fn sample_invoice(number: &str, count: i64, total: i64) -> Invoice {
+        Invoice {
+            document_number: number.to_string(),
+            invoice_type: if count == 1 {
+                "single".to_string()
+            } else {
+                "combined".to_string()
+            },
             created_at: format::now_iso(),
-            user_name: "Sander van Praet".to_string(),
-            school: "Hogeschool PXL".to_string(),
-            class_name: "3D-printen".to_string(),
-            project_name: "Behuizing".to_string(),
-            print_count: 3,
-            total_grams: 222.1,
-            total_time_seconds: 30780,
-            material_cost_cents: 468,
-            energy_cost_cents: 26,
-            machine_cost_cents: 55,
-            extra_cost_cents: 0,
-            total_cents: 549,
-            notes: "Geprint in opdracht van de opleiding. Levering na goedkeuring.".to_string(),
+            user_name: "Sander Van Praet".to_string(),
+            print_count: count,
+            total_grams: 141.4,
+            total_time_seconds: 10260,
+            material_cost_cents: total - 11,
+            energy_cost_cents: 11,
+            total_cents: total,
             include_electricity: true,
-            include_machine: true,
-            include_extra: false,
             ..Default::default()
-        };
+        }
+    }
 
-        let personal = PdfProfile::default();
-        let path = generate(&invoice, &items, &out, Lang::Nl, &personal).unwrap();
-        println!("personal: {}", path.display());
-
-        invoice.document_number = "PB-2026-006".to_string();
-        let path = generate(&invoice, &items, &out, Lang::En, &personal).unwrap();
-        println!("personal-en: {}", path.display());
-
-        invoice.document_number = "PB-2026-007".to_string();
-        let professional = PdfProfile {
+    fn professional_profile() -> PdfProfile {
+        PdfProfile {
             professional: true,
             company_name: "Studio Voorbeeld BV".to_string(),
             company_address: "Marktstraat 1".to_string(),
@@ -821,19 +1060,80 @@ mod preview_tests {
             company_email: "factuur@voorbeeld.be".to_string(),
             company_website: "www.voorbeeld.be".to_string(),
             company_vat: "BE0123456789".to_string(),
-            company_iban: "BE68539007547034".to_string(),
+            company_iban: "BE68 5390 0754 7034".to_string(),
             company_bic: "GEBABEBB".to_string(),
-            company_footer: "Betaling binnen 14 dagen op rekening BE68 5390 0754 7034.".to_string(),
-        };
-        let path = generate(&invoice, &items, &out, Lang::Nl, &professional).unwrap();
-        println!("professional: {}", path.display());
+            company_footer: "Bedankt voor je vertrouwen.".to_string(),
+        }
+    }
 
-        invoice.user_name.clear();
-        invoice.school.clear();
-        invoice.class_name.clear();
-        invoice.project_name.clear();
-        invoice.document_number = "PB-2026-008".to_string();
-        let path = generate(&invoice, &items, &out, Lang::Nl, &personal).unwrap();
-        println!("empty-recipient: {}", path.display());
+    #[test]
+    fn render_preview_pdfs() {
+        let out = std::env::temp_dir().join("printbill-pdf-preview");
+        let _ = std::fs::remove_dir_all(&out);
+        std::fs::create_dir_all(&out).unwrap();
+        let single = vec![item(1, "Envelope Base.stl", 141.4, 283)];
+        let personal = PdfProfile::default();
+
+        let mut invoice = sample_invoice("PB-2026-006", 1, 294);
+        let path = generate(&invoice, &single, &out, Lang::Nl, &personal).unwrap();
+        println!("personal-nl: {}", path.display());
+        invoice.document_number = "PB-2026-007".to_string();
+        let path = generate(&invoice, &single, &out, Lang::En, &personal).unwrap();
+        println!("personal-en: {}", path.display());
+
+        let professional = professional_profile();
+        let mut professional_invoice = sample_invoice("PB-2026-008", 1, 294);
+        professional_invoice.school = "Hogeschool PXL".to_string();
+        professional_invoice.class_name = "3D-printen".to_string();
+        professional_invoice.project_name = "Behuizing".to_string();
+        professional_invoice.notes =
+            "Geprint in opdracht van de opleiding. Levering na goedkeuring.".to_string();
+        let path = generate(&professional_invoice, &single, &out, Lang::Nl, &professional).unwrap();
+        println!("professional-nl: {}", path.display());
+        professional_invoice.document_number = "PB-2026-009".to_string();
+        let path = generate(&professional_invoice, &single, &out, Lang::En, &professional).unwrap();
+        println!("professional-en: {}", path.display());
+
+        // Personal without optional fields must not show a label for them.
+        let mut empty = sample_invoice("PB-2026-010", 1, 294);
+        empty.user_name.clear();
+        let path = generate(&empty, &single, &out, Lang::Nl, &personal).unwrap();
+        println!("personal-empty: {}", path.display());
+
+        // Longer list to check the continuation page and totals panel.
+        let many: Vec<InvoiceItem> = (0..7)
+            .map(|index| {
+                item(
+                    index + 1,
+                    &format!("Onderdeel {:02}", index + 1),
+                    20.0 + index as f64,
+                    100,
+                )
+            })
+            .collect();
+        let mut multi = sample_invoice("PB-2026-011", 7, 777);
+        multi.material_cost_cents = 700;
+        multi.energy_cost_cents = 77;
+        multi.project_name = "Behuizing".to_string();
+        let path = generate(&multi, &many, &out, Lang::Nl, &professional).unwrap();
+        println!("professional-multi: {}", path.display());
+
+        let five: Vec<InvoiceItem> = (0..5)
+            .map(|index| {
+                item(
+                    index + 1,
+                    &format!("Onderdeel {:02}", index + 1),
+                    20.0 + index as f64,
+                    100,
+                )
+            })
+            .collect();
+        let mut five_invoice = sample_invoice("PB-2026-012", 5, 555);
+        five_invoice.material_cost_cents = 500;
+        five_invoice.energy_cost_cents = 55;
+        five_invoice.project_name = "Behuizing".to_string();
+        five_invoice.notes = "Geprint in opdracht van de opleiding. Levering na goedkeuring.".to_string();
+        let path = generate(&five_invoice, &five, &out, Lang::Nl, &professional).unwrap();
+        println!("professional-five: {}", path.display());
     }
 }

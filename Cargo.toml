@@ -1,6 +1,6 @@
 [package]
 name = "printbill"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2021"
 description = "PrintBill - local 3D print cost administration for Windows"
 license = "MIT"

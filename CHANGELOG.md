@@ -4,6 +4,24 @@ All notable changes are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). PrintBill uses
 [Semantic Versioning](https://semver.org/).
 
+## [1.0.1] - 2026-12-15
+
+### Changed
+
+- **Professional PDF layout** now uses a clearer invoice structure. Company
+  identification details (name, address, phone, email, website and
+  VAT/company number) stay in the FROM block. The contact details and
+  VAT/company number each get their own line with readable spacing.
+- **Payment details** moved to their own section below the total. It shows the
+  14-day payment term, due date, invoice reference, IBAN and BIC. The bank
+  details are no longer repeated in the footer.
+- Professional statements with notes or footer text keep the totals, payment
+  details and notes clear of the page footer. When needed, the last print
+  continues on the next page.
+- Personal mode and cost calculations are unchanged.
+
+[1.0.1]: https://github.com/PrintBill/PrintBill-rs/releases/tag/v1.0.1
+
 ## [1.0.0] - 2026-12-14
 
 First public release of the Rust edition.
