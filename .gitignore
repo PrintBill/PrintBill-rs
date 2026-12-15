@@ -1,0 +1,9 @@
+target/
+dist/
+Output/
+.vs/
+.vscode/
+.idea/
+*.pdb
+**/*.rs.bk
+rustc-ice-*.txt

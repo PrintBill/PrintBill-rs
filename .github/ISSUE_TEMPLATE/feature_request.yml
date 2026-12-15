@@ -1,0 +1,27 @@
+name: Feature request
+description: Suggest an improvement.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem do you want to solve?
+      placeholder: "I print parts for school and I must show the total per month."
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What should PrintBill do?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What did you try already?
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Scope check
+      options:
+        - label: This idea keeps the data local, without a cloud or account.

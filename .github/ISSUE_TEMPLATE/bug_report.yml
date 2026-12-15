@@ -1,0 +1,56 @@
+name: Bug report
+description: Tell us what went wrong.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for your report. Do not add private data: use fake names and
+        remove personal folder paths from log files.
+  - type: input
+    id: version
+    attributes:
+      label: PrintBill version
+      description: See the bottom of the sidebar.
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      placeholder: "Windows 11 23H2"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to repeat
+      description: What did you do, step by step?
+      placeholder: |
+        1. Open Print import.
+        2. Choose a sliced file.
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual result
+      description: Add the error text and the log lines from %LOCALAPPDATA%\PrintBill\Logs\printbill.log.
+    validations:
+      required: true
+  - type: dropdown
+    id: language
+    attributes:
+      label: Interface language
+      options:
+        - English
+        - Dutch
+        - Other

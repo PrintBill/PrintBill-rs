@@ -1,0 +1,216 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod app;
+mod calc;
+mod db;
+mod format;
+mod i18n;
+mod import;
+mod models;
+mod pages;
+mod paths;
+mod pdf;
+mod settings;
+mod theme;
+mod three_mf;
+
+use std::sync::Arc;
+
+use eframe::egui;
+
+fn install_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert(
+        "printbill".to_owned(),
+        egui::FontData::from_static(include_bytes!("../assets/fonts/DejaVuSans.ttf")),
+    );
+    fonts.font_data.insert(
+        "printbill-bold".to_owned(),
+        egui::FontData::from_static(include_bytes!("../assets/fonts/DejaVuSans-Bold.ttf")),
+    );
+    fonts
+        .families
+        .entry(egui::FontFamily::Proportional)
+        .or_default()
+        .insert(0, "printbill".to_owned());
+    fonts.families.insert(
+        egui::FontFamily::Name(Arc::from("bold")),
+        vec!["printbill-bold".to_owned(), "printbill".to_owned()],
+    );
+    ctx.set_fonts(fonts);
+}
+
+fn window_icon() -> Option<egui::IconData> {
+    let bytes = include_bytes!("../assets/icon.png");
+    let decoded = image::load_from_memory(bytes).ok()?;
+    let image = if decoded.width() > 256 || decoded.height() > 256 {
+        decoded.thumbnail(256, 256).to_rgba8()
+    } else {
+        decoded.to_rgba8()
+    };
+    Some(egui::IconData {
+        rgba: image.as_raw().clone(),
+        width: image.width(),
+        height: image.height(),
+    })
+}
+
+#[cfg(windows)]
+fn claim_single_instance() -> bool {
+    use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+    use windows_sys::Win32::System::Threading::CreateMutexW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, SetForegroundWindow, ShowWindow, SW_RESTORE,
+    };
+
+    let mutex: Vec<u16> = "PrintBill.SingleInstance\0".encode_utf16().collect();
+    let title: Vec<u16> = "PrintBill\0".encode_utf16().collect();
+    unsafe {
+        let handle = CreateMutexW(std::ptr::null(), 1, mutex.as_ptr());
+        if handle.is_null() {
+            return true;
+        }
+        if GetLastError() != ERROR_ALREADY_EXISTS {
+            return true;
+        }
+        let window = FindWindowW(std::ptr::null(), title.as_ptr());
+        if !window.is_null() {
+            ShowWindow(window, SW_RESTORE);
+            SetForegroundWindow(window);
+        }
+        false
+    }
+}
+
+#[cfg(not(windows))]
+fn claim_single_instance() -> bool {
+    true
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(position) = args.iter().position(|arg| arg == "--inspect") {
+        if let Some(path) = args.get(position + 1) {
+            match three_mf::read_3mf(std::path::Path::new(path)) {
+                Ok(data) => {
+                    println!("name: {}", data.name);
+                    println!("plates: {} ({:?})", data.plate_count, data.plates.iter().map(|p| (p.index, p.print_time_seconds, p.grams)).collect::<Vec<_>>());
+                    println!("time: {} s", data.print_time_seconds);
+                    println!("grams: {}", data.total_grams);
+                    println!("filaments: {}", data.filaments.len());
+                    for filament in data.filaments.iter() {
+                        println!("  {} {} {} {} g {} m", filament.filament_type, filament.brand, filament.color_hex, filament.grams, filament.meters);
+                    }
+                    println!("thumbnail: {}", data.thumbnail_bytes.is_some());
+                    println!("warnings: {:?}", data.warnings);
+                }
+                Err(error) => println!("error: {error}"),
+            }
+        }
+        return;
+    }
+    if args.iter().any(|arg| arg == "--invoice-test") {
+        let paths = paths::Paths::with_migration();
+        if let Err(error) = paths.ensure() {
+            eprintln!("{error}");
+            return;
+        }
+        let db = match db::Db::open(&paths.db_file()) {
+            Ok(db) => db,
+            Err(error) => {
+                eprintln!("{error}");
+                return;
+            }
+        };
+        let _ = db.rebase_paths(paths::LEGACY_DIR, &paths.base.display().to_string());
+        let mut settings = settings::AppSettings::defaults(&paths);
+        settings.load(&db);
+        let jobs: Vec<models::PrintJob> = db
+            .list_prints(&db::PrintFilters { status: "open".to_string(), ..Default::default() })
+            .into_iter()
+            .filter_map(|job| job.id.and_then(|id| db.get_print(id)))
+            .collect();
+        if jobs.is_empty() {
+            println!("geen open prints");
+            return;
+        }
+        let items: Vec<models::InvoiceItem> = jobs
+            .iter()
+            .enumerate()
+            .map(|(index, job)| calc::invoice_item_from_print(job, index as i64 + 1, false, false, false))
+            .collect();
+        let totals = calc::combine(&jobs, false, false, false);
+        let number = db.allocate_document_number(&settings.document_prefix).unwrap_or_else(|_| "PB-TEST-001".to_string());
+        let mut invoice = models::Invoice {
+            document_number: number,
+            invoice_type: "combined".to_string(),
+            pdf_layout: "multi_page".to_string(),
+            created_at: format::now_iso(),
+            user_name: "Sander Voorbeeld".to_string(),
+            school: "Voorbeeldschool".to_string(),
+            class_name: "Klas 2B".to_string(),
+            print_count: totals.count,
+            total_grams: totals.grams,
+            total_time_seconds: totals.time_seconds,
+            material_cost_cents: totals.material_cents,
+            total_cents: totals.total_cents,
+            notes: settings.invoice_note.clone(),
+            status: "definitief".to_string(),
+            ..Default::default()
+        };
+        match pdf::generate(&invoice, &items, &paths.invoices(), i18n::Lang::from_code(&settings.ui_language), &settings.pdf_profile()) {
+            Ok(path) => {
+                invoice.pdf_path = path.display().to_string();
+                let ids: Vec<i64> = jobs.iter().filter_map(|job| job.id).collect();
+                match db.create_invoice(&invoice, &items, &ids) {
+                    Ok(id) => println!("PDF: {} (invoice {id}, {} items, {} cents)", path.display(), items.len(), invoice.total_cents),
+                    Err(error) => println!("PDF gemaakt maar opslaan mislukt: {error}"),
+                }
+            }
+            Err(error) => println!("PDF fout: {error}"),
+        }
+        return;
+    }
+    if args.iter().any(|arg| arg == "--init-db") {
+        let paths = paths::Paths::with_migration();
+        if let Err(error) = paths.ensure() {
+            eprintln!("Map aanmaken mislukt: {error}");
+            std::process::exit(1);
+        }
+        match db::Db::open(&paths.db_file()) {
+            Ok(db) => {
+                let _ = db.rebase_paths(paths::LEGACY_DIR, &paths.base.display().to_string());
+                println!("PrintBill-database is klaar in {}.", paths.base.display());
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+    if !claim_single_instance() {
+        return;
+    }
+
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1380.0, 900.0])
+            .with_min_inner_size([1080.0, 700.0])
+            .with_icon(window_icon().unwrap_or_default())
+            .with_title("PrintBill"),
+        centered: true,
+        ..Default::default()
+    };
+    let result = eframe::run_native(
+        "PrintBill",
+        options,
+        Box::new(|cc| {
+            install_fonts(&cc.egui_ctx);
+            Ok(Box::new(app::App::new(cc)))
+        }),
+    );
+    if let Err(error) = result {
+        eprintln!("PrintBill kon niet starten: {error}");
+    }
+}

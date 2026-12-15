@@ -1,0 +1,49 @@
+# Changelog
+
+All notable changes are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/). PrintBill uses
+[Semantic Versioning](https://semver.org/).
+
+## [1.0.0] - 2026-12-14
+
+First public release of the Rust edition.
+
+### Added
+
+- Native Windows app built with Rust and egui, in a light and a dark theme.
+- **Professional and personal mode.** Professional mode adds company name,
+  address, VAT/company number, IBAN, BIC and a footer to the PDF, plus the
+  billed-to block. Personal mode uses the same layout without the business
+  details, without "Billed to" and without the default thank-you note.
+- **Print preview on every statement line.** The PDF and the statement screen
+  show a small image of each print.
+- **Dark mode** in Settings → Appearance.
+- **Five accent colours** taken from the PrintBill logo, with the logo blue as
+  the default.
+- **Filament price popup after import.** A new or price-less filament opens a
+  dialog at once, so the price can be set without a separate step.
+- **Clickable statement cards.** The whole card opens the statement.
+- Automatic import of sliced Bambu Studio `.gcode.3mf` files from the Incoming
+  folder, with a folder watcher.
+- Reads print name, printer, filaments, colour, weight, print time, plate count
+  and the print image.
+- Cost calculation for filament, power, machine fee and extra costs, with a
+  quantity per print.
+- Projects, print history with search and filters, and a filament manager.
+- Statements with unique document numbers and a two-step confirmation.
+- Automatic and manual database backups, restore and an integrity check.
+- English and Dutch interface. The PDF follows the interface language,
+  including the file name.
+- Windows installer and uninstaller. The uninstaller asks whether to keep or
+  delete the user data.
+
+### Changed
+
+- The same 3MF file can be imported again as a new print. This fixes printing
+  the same model again weeks later.
+- Database schema 7 rebuilds `prints` without the unique file-hash constraint.
+- A migration marker stops a deleted database from being filled again from
+  `C:\PrintBill`.
+- Smaller status labels and buttons, and fewer full reloads after a change.
+
+[1.0.0]: https://github.com/PrintBill/PrintBill-rs/releases/tag/v1.0.0

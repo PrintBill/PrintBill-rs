@@ -1,0 +1,39 @@
+[package]
+name = "printbill"
+version = "1.0.0"
+edition = "2021"
+description = "PrintBill - local 3D print cost administration for Windows"
+license = "MIT"
+repository = "https://github.com/PrintBill/PrintBill-rs"
+homepage = "https://github.com/PrintBill/PrintBill-rs"
+readme = "README.md"
+authors = ["Sander Van Praet"]
+build = "build.rs"
+
+[dependencies]
+eframe = { version = "0.29", default-features = false, features = ["glow", "default_fonts"] }
+egui = "0.29"
+egui_extras = "0.29"
+rusqlite = { version = "0.32", features = ["bundled"] }
+chrono = "0.4"
+serde_json = "1"
+zip = { version = "2.2", default-features = false, features = ["deflate"] }
+quick-xml = "0.36"
+image = { version = "0.24", default-features = false, features = ["png", "jpeg"] }
+rfd = "0.15"
+printpdf = { version = "0.7", features = ["embedded_images"] }
+sha2 = "0.10"
+hex = "0.4"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+
+[build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+opt-level = 2
+lto = true
+strip = true
+panic = "abort"
+codegen-units = 1
