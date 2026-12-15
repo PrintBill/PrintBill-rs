@@ -424,6 +424,30 @@ PRAGMA foreign_keys = ON;
         map
     }
 
+    /// Remove all PrintBill data from the database: prints, projects,
+    /// filaments, statements, counters, import log and settings. Files on disk
+    /// such as PDFs and backups stay in place.
+    pub fn reset_all(&self) -> DbResult<()> {
+        let tx = self.conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        for table in [
+            "print_filaments",
+            "invoice_items",
+            "invoice_versions",
+            "prints",
+            "invoices",
+            "projects",
+            "filament_profiles",
+            "document_counters",
+            "import_events",
+            "settings",
+        ] {
+            tx.execute(&format!("DELETE FROM {table}"), [])
+                .map_err(|e| format!("Tabel {table} legen mislukt: {e}"))?;
+        }
+        let _ = tx.execute("DELETE FROM sqlite_sequence", []);
+        tx.commit().map_err(|e| e.to_string())
+    }
+
     pub fn set_settings(&self, values: &[(String, String)]) -> Result<(), String> {
         let tx = self.conn.unchecked_transaction().map_err(|e| e.to_string())?;
         for (key, value) in values {

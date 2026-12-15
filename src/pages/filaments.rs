@@ -30,16 +30,27 @@ impl App {
 
         let with_price = self.filaments.iter().filter(|f| f.price_set && f.price_per_kg_cents() > 0).count();
         let missing = self.filaments.len().saturating_sub(with_price);
-        let width = (ui.available_width() - 2.0 * 12.0) / 3.0;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 12.0;
-            mini_stat(ui, &pal, width, self.t("Profielen", "Profiles"), &self.filaments.len().to_string(), pal.accent);
-            mini_stat(ui, &pal, width, self.t("Met prijs", "With price"), &with_price.to_string(), pal.success);
-            mini_stat(ui, &pal, width, self.t("Prijs ontbreekt", "Price missing"), &missing.to_string(), if missing > 0 { pal.warning } else { pal.muted });
-        });
-        ui.add_space(14.0);
+        let full = ui.available_width();
+        let gap = 12.0;
+        let cols = if full >= 640.0 { 3 } else if full >= 420.0 { 2 } else { 1 };
+        let width = ((full - gap * (cols as f32 - 1.0)) / cols as f32).floor();
+        let stats: Vec<(&str, String, egui::Color32)> = vec![
+            (self.t("Profielen", "Profiles"), self.filaments.len().to_string(), pal.accent),
+            (self.t("Met prijs", "With price"), with_price.to_string(), pal.success),
+            (self.t("Prijs ontbreekt", "Price missing"), missing.to_string(), if missing > 0 { pal.warning } else { pal.muted }),
+        ];
+        for chunk in stats.chunks(cols) {
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                for (label, value, color) in chunk {
+                    mini_stat(ui, &pal, width, label, value, *color);
+                }
+            });
+            ui.add_space(gap);
+        }
+        ui.add_space(2.0);
 
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let hint = self.t("Zoek op merk, materiaal of kleur", "Search by brand, material or colour");
             let response = ui.add(
                 egui::TextEdit::singleline(&mut self.filament_search)
@@ -64,7 +75,9 @@ impl App {
         ui.add_space(14.0);
 
         if self.filaments.is_empty() {
+            let full = ui.available_width();
             theme::card(&pal).show(ui, |ui| {
+                theme::constrain_width(ui, theme::card_content_width(full));
                 ui.vertical_centered(|ui| {
                     ui.add_space(12.0);
                     ui.label(
@@ -91,8 +104,16 @@ impl App {
         } else {
             let filaments = self.filaments.clone();
             let gap = 12.0;
-            let width = (ui.available_width() - 2.0 * gap) / 3.0;
-            for chunk in filaments.chunks(3) {
+            let available = ui.available_width();
+            let cols = if available >= 960.0 {
+                3
+            } else if available >= 640.0 {
+                2
+            } else {
+                1
+            };
+            let width = ((available - gap * (cols as f32 - 1.0)) / cols as f32).floor();
+            for chunk in filaments.chunks(cols) {
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = gap;
                     for filament in chunk {
@@ -106,7 +127,7 @@ impl App {
                             .stroke(egui::Stroke::new(1.0, pal.border))
                             .inner_margin(egui::Margin::same(16.0))
                             .show(ui, |ui| {
-                                ui.set_width(width - 32.0);
+                                theme::constrain_width(ui, width - 32.0);
                                 ui.vertical(|ui| {
                                 ui.horizontal(|ui| {
                                     let (rect, _) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::hover());
@@ -214,8 +235,8 @@ impl App {
                             remove = filament.id;
                         }
                     }
-                    if chunk.len() < 3 {
-                        ui.add_space(width * (3 - chunk.len()) as f32);
+                    if chunk.len() < cols {
+                        ui.add_space(width * (cols - chunk.len()) as f32);
                     }
                 });
                 ui.add_space(12.0);
@@ -241,7 +262,7 @@ fn mini_stat(ui: &mut egui::Ui, pal: &theme::Palette, width: f32, label: &str, v
         .stroke(egui::Stroke::new(1.0, pal.border))
         .inner_margin(egui::Margin::symmetric(14.0, 10.0))
         .show(ui, |ui| {
-            ui.set_width(width - 28.0);
+            theme::constrain_width(ui, width - 28.0);
             ui.vertical(|ui| {
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {

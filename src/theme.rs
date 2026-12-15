@@ -366,6 +366,23 @@ pub fn dot(ui: &mut Ui, color: Color32, radius: f32) {
     ui.painter().circle_filled(rect.center(), radius, color);
 }
 
+pub const CARD_MARGIN: f32 = 18.0;
+
+/// Usable width inside a card frame. The frame grows around its content by the
+/// inner margin on both sides, so the content must be this much smaller than
+/// the outer width.
+pub fn card_content_width(outer_width: f32) -> f32 {
+    (outer_width - 2.0 * CARD_MARGIN).max(120.0)
+}
+
+/// Fix the width of a container, including its maximum. Without the maximum
+/// child rows still measure the parent width and push controls out of view.
+pub fn constrain_width(ui: &mut Ui, width: f32) {
+    let width = width.max(40.0);
+    ui.set_width(width);
+    ui.set_max_width(width);
+}
+
 pub fn text_field(ui: &mut Ui, label: &str, value: &mut String, palette: &Palette, hint: &str) {
     small_label(ui, label, palette);
     ui.add(
@@ -374,6 +391,33 @@ pub fn text_field(ui: &mut Ui, label: &str, value: &mut String, palette: &Palett
             .desired_width(f32::INFINITY)
             .margin(Vec2::new(10.0, 7.0)),
     );
+}
+
+/// One row of labelled text fields with equal top alignment. Weights divide
+/// the available width, so the fields always fit the container.
+pub fn field_row(ui: &mut Ui, palette: &Palette, fields: &mut [(&str, &mut String, &str, f32)]) {
+    if fields.is_empty() {
+        return;
+    }
+    let gap = 10.0;
+    let total = ui.available_width().max(120.0);
+    let gaps = gap * (fields.len().saturating_sub(1)) as f32;
+    let usable = (total - gaps).max(40.0);
+    let weight_sum: f32 = fields.iter().map(|field| field.3.max(0.1)).sum();
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+        for (label, value, hint, weight) in fields.iter_mut() {
+            let width = (usable * (*weight).max(0.1) / weight_sum).max(60.0);
+            ui.allocate_ui_with_layout(
+                Vec2::new(width, 0.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.set_width(width);
+                    text_field(ui, label, value, palette, hint);
+                },
+            );
+        }
+    });
 }
 
 pub fn multiline_field(ui: &mut Ui, label: &str, value: &mut String, palette: &Palette, rows: usize) {
@@ -542,7 +586,7 @@ pub fn nav_item(
         egui::pos2(rect.left() + 40.0, rect.center().y),
         Align2::LEFT_CENTER,
         label,
-        FontId::new(13.5, if active { bold() } else { FontFamily::Proportional }),
+        FontId::new(13.0, if active { bold() } else { FontFamily::Proportional }),
         if active { palette.accent_dark } else { palette.text },
     );
     if let Some(value) = badge.filter(|value| *value > 0) {

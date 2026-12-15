@@ -148,6 +148,7 @@ pub enum ConfirmAction {
     DeleteFilament(i64),
     DeleteProject(i64),
     DeleteInvoice(i64),
+    ResetDatabase,
 }
 
 pub struct Thumbs {
@@ -1084,6 +1085,35 @@ impl App {
                 }
                 Err(error) => self.toast(error, ToastKind::Error),
             },
+            ConfirmAction::ResetDatabase => match self.db.reset_all() {
+                Ok(()) => {
+                    self.settings = AppSettings::defaults(&self.paths);
+                    self.settings.load(&self.db);
+                    self.settings_draft = self.settings.clone();
+                    self.lang = Lang::from_code(&self.settings.ui_language);
+                    self.pal = Palette::new(&self.settings.ui_accent, self.settings.dark_mode());
+                    self.style_dirty = true;
+                    self.selected.clear();
+                    self.invoice_open = None;
+                    self.invoice_edit = None;
+                    self.editor = None;
+                    self.filament_editor = None;
+                    self.project_editor = None;
+                    self.filament_prompt = None;
+                    self.wizard = None;
+                    self.integrity = None;
+                    self.settings_message = Some(match self.lang {
+                        Lang::Nl => "Database gewist. Alle gegevens en instellingen zijn terug naar de beginwaarden.".to_string(),
+                        Lang::En => "Database wiped. All data and settings are back to their defaults.".to_string(),
+                    });
+                    self.toast(
+                        self.t("Database gewist", "Database wiped"),
+                        ToastKind::Success,
+                    );
+                    self.reload();
+                }
+                Err(error) => self.toast(error, ToastKind::Error),
+            },
         }
     }
 
@@ -1199,8 +1229,9 @@ impl App {
 
     fn sidebar(&mut self, ctx: &egui::Context) {
         let pal = self.pal.clone();
+        let narrow = ctx.screen_rect().width() < 980.0;
         egui::SidePanel::left("sidebar")
-            .exact_width(236.0)
+            .exact_width(if narrow { 220.0 } else { 236.0 })
             .resizable(false)
             .frame(
                 egui::Frame::none()
@@ -1361,17 +1392,21 @@ impl eframe::App for App {
         self.sidebar(ctx);
 
         let pal = self.pal.clone();
+        let narrow = ctx.screen_rect().width() < 980.0;
+        let side_margin = if narrow { 16.0 } else { 28.0 };
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::none()
                     .fill(pal.bg)
-                    .inner_margin(egui::Margin { left: 28.0, right: 28.0, top: 22.0, bottom: 16.0 }),
+                    .inner_margin(egui::Margin { left: side_margin, right: side_margin, top: 22.0, bottom: 16.0 }),
             )
             .show(ctx, |ui| {
-                egui::ScrollArea::vertical()
+                // Both directions scroll as a fallback when a window is very
+                // small, so no control can be cut off.
+                egui::ScrollArea::both()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
+                        ui.set_min_width(ui.available_width());
                         match self.page {
                             Page::Dashboard => self.page_dashboard(ui),
                             Page::Prints => self.page_prints(ui),
@@ -1406,19 +1441,32 @@ pub fn page_header(
     palette: &Palette,
     title: &str,
     subtitle: &str,
-    actions: impl FnOnce(&mut egui::Ui),
+    mut actions: impl FnMut(&mut egui::Ui),
 ) {
-    ui.horizontal(|ui| {
+    let compact = ui.available_width() < 640.0;
+    let mut draw_title = |ui: &mut egui::Ui| {
         ui.vertical(|ui| {
             ui.label(
                 RichText::new(title)
-                    .size(25.0)
+                    .size(if compact { 21.0 } else { 25.0 })
                     .family(theme::bold())
                     .color(palette.text),
             );
             ui.add_space(1.0);
             ui.label(RichText::new(subtitle).size(12.0).color(palette.muted));
         });
+    };
+    if compact {
+        draw_title(ui);
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            actions(ui);
+        });
+        ui.add_space(8.0);
+        return;
+    }
+    ui.horizontal(|ui| {
+        draw_title(ui);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             actions(ui);
         });

@@ -7,6 +7,92 @@ use crate::app::{page_header, App};
 use crate::format;
 use crate::theme;
 
+fn import_folder_card(app: &mut App, ui: &mut egui::Ui, pal: &theme::Palette, outer_width: f32) {
+    egui::Frame::none()
+        .fill(pal.surface)
+        .rounding(14.0)
+        .stroke(egui::Stroke::new(1.0, pal.border))
+        .inner_margin(egui::Margin::same(16.0))
+        .show(ui, |ui| {
+            theme::constrain_width(ui, (outer_width - 32.0).max(120.0));
+            theme::small_label(ui, app.t("Inkomende map", "Incoming folder"), pal);
+            ui.add_space(3.0);
+            ui.add(
+                egui::Label::new(
+                    RichText::new(app.settings.import_folder.clone())
+                        .size(11.5)
+                        .color(pal.text),
+                )
+                .wrap(),
+            );
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                if theme::secondary_small(ui, pal, app.t("Openen", "Open")).clicked() {
+                    crate::app::open_in_explorer(std::path::Path::new(&app.settings.import_folder));
+                }
+                let waiting = crate::import::incoming_files(&app.paths).len();
+                ui.label(
+                    RichText::new(format!(
+                        "{} {}",
+                        waiting,
+                        app.t("bestanden wachten", "files waiting")
+                    ))
+                    .size(10.5)
+                    .color(pal.muted),
+                );
+            });
+        });
+}
+
+fn import_auto_card(app: &mut App, ui: &mut egui::Ui, pal: &theme::Palette, outer_width: f32) {
+    egui::Frame::none()
+        .fill(pal.surface)
+        .rounding(14.0)
+        .stroke(egui::Stroke::new(1.0, pal.border))
+        .inner_margin(egui::Margin::same(16.0))
+        .show(ui, |ui| {
+            theme::constrain_width(ui, (outer_width - 32.0).max(120.0));
+            ui.horizontal_top(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new(app.t("Automatisch importeren", "Automatic import"))
+                            .size(13.0)
+                            .family(theme::bold())
+                            .color(pal.text),
+                    );
+                    ui.label(
+                        RichText::new(app.t(
+                            "Nieuwe bestanden in de map worden direct verwerkt",
+                            "New files in the folder are processed at once",
+                        ))
+                        .size(10.5)
+                        .color(pal.muted),
+                    );
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let mut value = app.settings.auto_import;
+                    if ui.add(egui::Checkbox::without_text(&mut value)).changed() {
+                        app.settings.auto_import = value;
+                        app.settings_draft.auto_import = value;
+                        let _ = app.settings.save(&app.db);
+                    }
+                });
+            });
+            ui.add_space(8.0);
+            ui.add(
+                egui::Label::new(
+                    RichText::new(app.t(
+                        "Bestanden worden na import naar de map Processed verplaatst.",
+                        "Files move to the Processed folder after import.",
+                    ))
+                    .size(10.5)
+                    .color(pal.muted),
+                )
+                .wrap(),
+            );
+        });
+}
+
 impl App {
     pub fn page_import(&mut self, ui: &mut egui::Ui) {
         let pal = self.pal.clone();
@@ -70,89 +156,35 @@ impl App {
             });
         ui.add_space(14.0);
 
-        // Folder and automation
-        let width = (ui.available_width() - 12.0) / 2.0;
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = 12.0;
-            egui::Frame::none()
-                .fill(pal.surface)
-                .rounding(14.0)
-                .stroke(egui::Stroke::new(1.0, pal.border))
-                .inner_margin(egui::Margin::same(16.0))
-                .show(ui, |ui| {
-                    ui.set_width(width - 32.0);
-                    ui.vertical(|ui| {
-                    theme::small_label(ui, self.t("Inkomende map", "Incoming folder"), &pal);
-                    ui.add_space(3.0);
-                    ui.label(
-                        RichText::new(self.settings.import_folder.clone())
-                            .size(11.5)
-                            .color(pal.text),
-                    );
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if theme::secondary_small(ui, &pal, self.t("Openen", "Open")).clicked() {
-                            crate::app::open_in_explorer(std::path::Path::new(&self.settings.import_folder));
-                        }
-                        let waiting = crate::import::incoming_files(&self.paths).len();
-                        ui.label(
-                            RichText::new(format!(
-                                "{} {}",
-                                waiting,
-                                self.t("bestanden wachten", "files waiting")
-                            ))
-                            .size(10.5)
-                            .color(pal.muted),
-                        );
-                    });
-                    });
-                });
-            egui::Frame::none()
-                .fill(pal.surface)
-                .rounding(14.0)
-                .stroke(egui::Stroke::new(1.0, pal.border))
-                .inner_margin(egui::Margin::same(16.0))
-                .show(ui, |ui| {
-                    ui.set_width(width - 32.0);
-                    ui.vertical(|ui| {
-                    ui.horizontal(|ui| {
-                        ui.vertical(|ui| {
-                            ui.label(
-                                RichText::new(self.t("Automatisch importeren", "Automatic import"))
-                                    .size(13.0)
-                                    .family(theme::bold())
-                                    .color(pal.text),
-                            );
-                            ui.label(
-                                RichText::new(self.t(
-                                    "Nieuwe bestanden in de map worden direct verwerkt",
-                                    "New files in the folder are processed at once",
-                                ))
-                                .size(10.5)
-                                .color(pal.muted),
-                            );
-                        });
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let mut value = self.settings.auto_import;
-                            if ui.add(egui::Checkbox::without_text(&mut value)).changed() {
-                                self.settings.auto_import = value;
-                                self.settings_draft.auto_import = value;
-                                let _ = self.settings.save(&self.db);
-                            }
-                        });
-                    });
-                    ui.add_space(8.0);
-                    ui.label(
-                        RichText::new(self.t(
-                            "Bestanden worden na import naar de map Processed verplaatst.",
-                            "Files move to the Processed folder after import.",
-                        ))
-                        .size(10.5)
-                        .color(pal.muted),
-                    );
-                    });
-                });
-        });
+        // Folder and automation: two cards on a wide window, stacked when narrow.
+        let full = ui.available_width();
+        let gap = 12.0;
+        if full < 720.0 {
+            import_folder_card(self, ui, &pal, full);
+            ui.add_space(gap);
+            import_auto_card(self, ui, &pal, full);
+        } else {
+            let width = ((full - gap) / 2.0).floor();
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                ui.allocate_ui_with_layout(
+                    Vec2::new(width, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        theme::constrain_width(ui, width);
+                        import_folder_card(self, ui, &pal, width);
+                    },
+                );
+                ui.allocate_ui_with_layout(
+                    Vec2::new(width, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        theme::constrain_width(ui, width);
+                        import_auto_card(self, ui, &pal, width);
+                    },
+                );
+            });
+        }
         ui.add_space(18.0);
 
         // Import log

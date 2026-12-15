@@ -32,7 +32,7 @@ impl App {
         );
 
         // Filters
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let hint = self.t("Zoek op naam, project of document", "Search by name, project or document");
             let search = ui.add(
                 egui::TextEdit::singleline(&mut self.print_search)
@@ -110,7 +110,7 @@ impl App {
                 .stroke(egui::Stroke::new(1.0, pal.accent.gamma_multiply(0.35)))
                 .inner_margin(egui::Margin::symmetric(14.0, 9.0))
                 .show(ui, |ui| {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(
                             RichText::new(format!(
                                 "{} {}",
@@ -128,14 +128,12 @@ impl App {
                         if theme::secondary_small(ui, &pal, self.t("Markeer afgerond", "Mark settled")).clicked() {
                             mark_paid = true;
                         }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if theme::ghost(ui, &pal, self.t("Selectie wissen", "Clear selection")).clicked() {
-                                clear = true;
-                            }
-                            if theme::primary_small(ui, &pal, self.t("Nieuwe afrekening", "New statement")).clicked() {
-                                start_wizard = true;
-                            }
-                        });
+                        if theme::ghost(ui, &pal, self.t("Selectie wissen", "Clear selection")).clicked() {
+                            clear = true;
+                        }
+                        if theme::primary_small(ui, &pal, self.t("Nieuwe afrekening", "New statement")).clicked() {
+                            start_wizard = true;
+                        }
                     });
                 });
             if clear {
@@ -151,7 +149,9 @@ impl App {
         }
 
         if self.prints.is_empty() {
+            let full = ui.available_width();
             theme::card(&pal).show(ui, |ui| {
+                theme::constrain_width(ui, theme::card_content_width(full));
                 crate::pages::dashboard::empty_state(
                     ui,
                     &pal,
@@ -180,8 +180,13 @@ impl App {
                 .stroke(egui::Stroke::new(1.0, pal.border))
                 .inner_margin(egui::Margin::symmetric(14.0, 8.0))
                 .show(ui, |ui| {
-                    ui.set_width(card_width - 28.0);
-                    TableBuilder::new(ui)
+                    theme::constrain_width(ui, (card_width - 28.0).max(120.0));
+                    egui::ScrollArea::horizontal()
+                        .id_salt("prints_table")
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            ui.set_min_width(820.0);
+                            TableBuilder::new(ui)
                         .striped(false)
                         .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
                         .column(Column::exact(28.0))
@@ -339,22 +344,24 @@ impl App {
                                 });
                             });
                         });
+                        });
                 });
             ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(self.t(
-                        "Tip: met het aantal pas je identieke exemplaren aan. De kosten schalen mee.",
-                        "Tip: the quantity sets identical copies. Costs scale with it.",
-                    ))
-                    .size(10.5)
-                    .color(pal.muted),
+            ui.horizontal_wrapped(|ui| {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(self.t(
+                            "Tip: met het aantal pas je identieke exemplaren aan. De kosten schalen mee.",
+                            "Tip: the quantity sets identical copies. Costs scale with it.",
+                        ))
+                        .size(10.5)
+                        .color(pal.muted),
+                    )
+                    .wrap(),
                 );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if theme::ghost(ui, &pal, self.t("Naar afrekeningen", "Go to statements")).clicked() {
-                        self.page = Page::Invoices;
-                    }
-                });
+                if theme::ghost(ui, &pal, self.t("Naar afrekeningen", "Go to statements")).clicked() {
+                    self.page = Page::Invoices;
+                }
             });
 
             self.selected = selected;

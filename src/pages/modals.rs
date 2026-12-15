@@ -19,6 +19,11 @@ fn modal(
     width: f32,
     add: impl FnOnce(&mut egui::Ui),
 ) {
+    // Keep the dialog inside the window, even when the user makes the window
+    // smaller. A scroll area keeps all buttons reachable.
+    let screen = ctx.screen_rect();
+    let width = width.min((screen.width() - 32.0).max(300.0));
+    let max_body = (screen.height() - 150.0).max(180.0);
     egui::Window::new(title)
         .id(egui::Id::new(title))
         .title_bar(false)
@@ -31,6 +36,7 @@ fn modal(
         .max_width(width)
         .show(ctx, |ui| {
             ui.set_width(width - 44.0);
+            ui.set_max_width(width - 44.0);
             ui.vertical(|ui| {
                 ui.label(
                     RichText::new(title)
@@ -42,7 +48,15 @@ fn modal(
                 ui.add_space(10.0);
                 theme::divider(ui, pal);
                 ui.add_space(12.0);
-                add(ui);
+                egui::ScrollArea::vertical()
+                    .id_salt(("modal_body", title))
+                    .max_height(max_body)
+                    .min_scrolled_height(max_body)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        theme::constrain_width(ui, ui.available_width());
+                        add(ui);
+                    });
             });
         });
 }
@@ -86,7 +100,7 @@ pub(crate) fn customer_form_fields(
     country: &mut String,
 ) {
     let is_company = customer_type.trim().eq_ignore_ascii_case("company");
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if theme::chip(ui, pal, lang.pick("Particulier", "Private individual"), !is_company).clicked() {
             *customer_type = "private".to_string();
         }
@@ -94,7 +108,7 @@ pub(crate) fn customer_form_fields(
             *customer_type = "company".to_string();
         }
     });
-    ui.add_space(4.0);
+    ui.add_space(6.0);
     if is_company {
         theme::text_field(
             ui,
@@ -103,64 +117,36 @@ pub(crate) fn customer_form_fields(
             pal,
             "",
         );
-        ui.add_space(4.0);
+        ui.add_space(6.0);
+        theme::small_label(
+            ui,
+            lang.pick("Contactpersoon (optioneel)", "Contact person (optional)"),
+            pal,
+        );
+        ui.add_space(2.0);
     }
-    ui.horizontal(|ui| {
-        ui.vertical(|ui| {
-            if is_company {
-                theme::small_label(ui, lang.pick("Contactpersoon (optioneel)", "Contact person (optional)"), pal);
-                ui.add_space(2.0);
-            }
-            let total = ui.available_width();
-            let half = ((total - 8.0) / 2.0).max(70.0);
-            ui.horizontal(|ui| {
-                ui.allocate_ui_with_layout(
-                    Vec2::new(half, 0.0),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        ui.set_width(half);
-                        theme::text_field(ui, lang.pick("Voornaam", "First name"), first_name, pal, "");
-                    },
-                );
-                ui.add_space(8.0);
-                ui.allocate_ui_with_layout(
-                    Vec2::new(half, 0.0),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        ui.set_width(half);
-                        theme::text_field(ui, lang.pick("Achternaam", "Last name"), last_name, pal, "");
-                    },
-                );
-            });
-        });
-    });
-    ui.add_space(4.0);
+    theme::field_row(
+        ui,
+        pal,
+        &mut [
+            (lang.pick("Voornaam", "First name"), first_name, "", 1.0),
+            (lang.pick("Achternaam", "Last name"), last_name, "", 1.0),
+        ],
+    );
+    ui.add_space(6.0);
     theme::text_field(ui, lang.pick("Adres", "Address"), address, pal, "");
-    ui.add_space(4.0);
-    ui.horizontal(|ui| {
-        let total = ui.available_width();
-        let postal_w = (total * 0.32).clamp(80.0, 140.0);
-        let city_w = (total - postal_w - 8.0).max(70.0);
-        ui.allocate_ui_with_layout(
-            Vec2::new(postal_w, 0.0),
-            egui::Layout::top_down(egui::Align::Min),
-            |ui| {
-                ui.set_width(postal_w);
-                theme::text_field(ui, lang.pick("Postcode", "Postal code"), postal_code, pal, "");
-            },
-        );
-        ui.add_space(8.0);
-        ui.allocate_ui_with_layout(
-            Vec2::new(city_w, 0.0),
-            egui::Layout::top_down(egui::Align::Min),
-            |ui| {
-                ui.set_width(city_w);
-                theme::text_field(ui, lang.pick("Plaats", "City"), city, pal, "");
-            },
-        );
-    });
-    ui.add_space(4.0);
+    ui.add_space(6.0);
+    theme::field_row(
+        ui,
+        pal,
+        &mut [
+            (lang.pick("Postcode", "Postal code"), postal_code, "", 1.0),
+            (lang.pick("Plaats", "City"), city, "", 2.0),
+        ],
+    );
+    ui.add_space(6.0);
     theme::text_field(ui, lang.pick("Land", "Country"), country, pal, "");
+    ui.add_space(2.0);
 }
 
 impl App {
@@ -212,15 +198,16 @@ impl App {
         let mut local_delete = false;
         modal(ctx, &pal, &title, &subtitle, 920.0, |ui| {
             egui::ScrollArea::vertical()
+                .id_salt("print_editor_scroll")
                 .max_height(430.0)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.vertical(|ui| {
                             theme::small_label(ui, self.t("Naam", "Name"), &pal);
                             ui.add(
                                 egui::TextEdit::singleline(&mut editor.job.name)
-                                    .desired_width(380.0)
+                                    .desired_width(320.0)
                                     .margin(Vec2::new(9.0, 7.0)),
                             );
                         });
@@ -237,7 +224,7 @@ impl App {
                                         .unwrap_or_else(|| self.t("Project", "Project").to_string()),
                                     None => self.t("Geen project", "No project").to_string(),
                                 })
-                                .width(210.0)
+                                .width(190.0)
                                 .show_ui(ui, |ui| {
                                     ui.selectable_value(&mut project, None, self.t("Geen project", "No project"));
                                     for item in projects.iter() {
@@ -258,7 +245,7 @@ impl App {
                         });
                     });
                     ui.add_space(8.0);
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.vertical(|ui| {
                             theme::small_label(ui, self.t("Printermodel", "Printer model"), &pal);
                             ui.add(
@@ -425,7 +412,7 @@ impl App {
                         }
                     }
                     ui.add_space(8.0);
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.vertical(|ui| {
                             theme::small_label(ui, self.t("Overige kosten", "Other costs"), &pal);
                             let mut euro = editor.job.extra_cost_cents as f64 / 100.0;
@@ -611,7 +598,7 @@ impl App {
             .to_string();
         let mut local_remove = false;
         modal(ctx, &pal, &title, &subtitle, 620.0, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_top(|ui| {
                 let mut rgb = [
                     theme::parse_hex(&editor.profile.color_hex).r(),
                     theme::parse_hex(&editor.profile.color_hex).g(),
@@ -639,45 +626,25 @@ impl App {
                 });
             });
             ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    theme::small_label(ui, self.t("Naam", "Name"), &pal);
-                    ui.add(
-                        egui::TextEdit::singleline(&mut editor.profile.name)
-                            .desired_width(250.0)
-                            .margin(Vec2::new(9.0, 7.0)),
-                    );
-                });
-                ui.add_space(6.0);
-                ui.vertical(|ui| {
-                    theme::small_label(ui, self.t("Merk", "Brand"), &pal);
-                    ui.add(
-                        egui::TextEdit::singleline(&mut editor.profile.brand)
-                            .desired_width(240.0)
-                            .margin(Vec2::new(9.0, 7.0)),
-                    );
-                });
-            });
+            theme::field_row(
+                ui,
+                &pal,
+                &mut [
+                    (self.t("Naam", "Name"), &mut editor.profile.name, "", 1.0),
+                    (self.t("Merk", "Brand"), &mut editor.profile.brand, "", 1.0),
+                ],
+            );
             ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    theme::small_label(ui, self.t("Materiaal", "Material"), &pal);
-                    ui.add(
-                        egui::TextEdit::singleline(&mut editor.profile.material)
-                            .desired_width(140.0)
-                            .margin(Vec2::new(9.0, 7.0)),
-                    );
-                });
-                ui.add_space(6.0);
-                ui.vertical(|ui| {
-                    theme::small_label(ui, self.t("Tray-code", "Tray code"), &pal);
-                    ui.add(
-                        egui::TextEdit::singleline(&mut editor.profile.tray_info_idx)
-                            .desired_width(180.0)
-                            .margin(Vec2::new(9.0, 7.0)),
-                    );
-                });
-                ui.add_space(6.0);
+            theme::field_row(
+                ui,
+                &pal,
+                &mut [
+                    (self.t("Materiaal", "Material"), &mut editor.profile.material, "", 1.0),
+                    (self.t("Tray-code", "Tray code"), &mut editor.profile.tray_info_idx, "", 1.0),
+                ],
+            );
+            ui.add_space(6.0);
+            ui.horizontal_top(|ui| {
                 ui.vertical(|ui| {
                     theme::small_label(ui, self.t("Prijs per kg", "Price per kg"), &pal);
                     ui.label(
@@ -689,7 +656,7 @@ impl App {
                 });
             });
             ui.add_space(10.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.vertical(|ui| {
                     theme::small_label(ui, self.t("Rolprijs", "Roll price"), &pal);
                     ui.add(
@@ -924,35 +891,15 @@ impl App {
         modal(ctx, &pal, &title, &subtitle, 620.0, |ui| {
             theme::text_field(ui, self.t("Naam", "Name"), &mut editor.project.name, &pal, "");
             ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    theme::small_label(ui, self.t("Projectnummer", "Project number"), &pal);
-                    ui.add(
-                        egui::TextEdit::singleline(&mut editor.project.project_number)
-                            .desired_width(160.0)
-                            .margin(Vec2::new(9.0, 7.0)),
-                    );
-                });
-                ui.add_space(6.0);
-                ui.vertical(|ui| {
-                    theme::small_label(ui, self.t("Datum", "Date"), &pal);
-                    ui.add(
-                        egui::TextEdit::singleline(&mut editor.project.project_date)
-                            .desired_width(140.0)
-                            .hint_text("2026-01-31")
-                            .margin(Vec2::new(9.0, 7.0)),
-                    );
-                });
-                ui.add_space(6.0);
-                ui.vertical(|ui| {
-                    theme::small_label(ui, self.t("Klas", "Class"), &pal);
-                    ui.add(
-                        egui::TextEdit::singleline(&mut editor.project.class_name)
-                            .desired_width(150.0)
-                            .margin(Vec2::new(9.0, 7.0)),
-                    );
-                });
-            });
+            theme::field_row(
+                ui,
+                &pal,
+                &mut [
+                    (self.t("Projectnummer", "Project number"), &mut editor.project.project_number, "", 1.0),
+                    (self.t("Datum", "Date"), &mut editor.project.project_date, "2026-01-31", 1.0),
+                    (self.t("Klas", "Class"), &mut editor.project.class_name, "", 1.0),
+                ],
+            );
             ui.add_space(6.0);
             theme::text_field(ui, self.t("School of bedrijf", "School or company"), &mut editor.project.school, &pal, "");
             ui.add_space(6.0);
@@ -1096,9 +1043,15 @@ impl App {
             ui.add_space(12.0);
 
             if wizard.step == 0 {
+                let avail = ui.available_width();
+                let gap = 20.0;
+                let left_w = ((avail - gap) * 0.54)
+                    .max(240.0)
+                    .min((avail - gap - 240.0).max(240.0));
+                let right_w = (avail - gap - left_w).max(220.0);
                 ui.horizontal_top(|ui| {
                     ui.allocate_ui_with_layout(
-                        Vec2::new(500.0, 0.0),
+                        Vec2::new(left_w, 0.0),
                         egui::Layout::top_down(egui::Align::Min),
                         |ui| {
                             ui.horizontal(|ui| {
@@ -1120,8 +1073,9 @@ impl App {
                             });
                             ui.add_space(4.0);
                             egui::ScrollArea::vertical()
+                                .id_salt("wizard_prints")
                                 .max_height(340.0)
-                                .auto_shrink([false, false])
+                                .auto_shrink([false, true])
                                 .show(ui, |ui| {
                                     let candidates = wizard.candidates.clone();
                                     for job in candidates.iter() {
@@ -1166,15 +1120,13 @@ impl App {
                                 });
                         },
                     );
-                    ui.add_space(18.0);
+                    ui.add_space(gap);
                     ui.vertical(|ui| {
-                        egui::ScrollArea::vertical()
-                            .max_height(360.0)
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| {
+                        theme::constrain_width(ui, right_w);
+                        {
                                 if self.settings.is_professional() {
                                     theme::small_label(ui, self.t("Klantgegevens", "Customer details"), &pal);
-                                    ui.add_space(2.0);
+                                    ui.add_space(4.0);
                                     customer_form_fields(
                                         ui,
                                         &pal,
@@ -1190,6 +1142,9 @@ impl App {
                                     );
                                     ui.add_space(6.0);
                                 }
+                                ui.add_space(8.0);
+                                theme::small_label(ui, self.t("Project", "Project"), &pal);
+                                ui.add_space(2.0);
                                 egui::ComboBox::from_id_salt("wizard_project")
                             .selected_text(match wizard.project_id {
                                 Some(id) => projects
@@ -1199,7 +1154,7 @@ impl App {
                                     .unwrap_or_else(|| self.t("Project", "Project").to_string()),
                                 None => self.t("Geen project", "No project").to_string(),
                             })
-                            .width(300.0)
+                            .width(ui.available_width().max(140.0))
                             .show_ui(ui, |ui| {
                                 ui.selectable_value(&mut wizard.project_id, None, self.t("Geen project", "No project"));
                                 for project in projects.iter() {
@@ -1225,7 +1180,7 @@ impl App {
                         });
                                 ui.add_space(6.0);
                                 theme::multiline_field(ui, self.t("Toelichting", "Notes"), &mut wizard.notes, &pal, 2);
-                            });
+                        }
                     });
                 });
 
@@ -1406,16 +1361,29 @@ impl App {
                 )
                 .to_string(),
             ),
+            ConfirmAction::ResetDatabase => (
+                self.t("Database wissen?", "Wipe database?").to_string(),
+                self.t(
+                    "Alle gegevens van PrintBill worden verwijderd: prints, projecten, filamenten, afrekeningen, documentnummers en instellingen. PDF-bestanden en back-ups op schijf blijven staan. Dit kan niet ongedaan worden gemaakt.",
+                    "All PrintBill data is deleted: prints, projects, filaments, statements, document numbers and settings. PDF files and backups on disk stay in place. This cannot be undone.",
+                )
+                .to_string(),
+            ),
         };
+        let reset = matches!(action, ConfirmAction::ResetDatabase);
         let mut cancel = false;
         let mut confirm = false;
-        modal(ctx, &pal, &title, &body, 440.0, |ui| {
-            ui.horizontal(|ui| {
+        modal(ctx, &pal, &title, &body, 460.0, |ui| {
+            ui.horizontal_wrapped(|ui| {
                 if theme::secondary(ui, &pal, self.t("Annuleren", "Cancel")).clicked() {
                     cancel = true;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let label = self.t("Ja, verwijderen", "Yes, delete");
+                    let label = if reset {
+                        self.t("Ja, alles wissen", "Yes, wipe everything")
+                    } else {
+                        self.t("Ja, verwijderen", "Yes, delete")
+                    };
                     if theme::danger(ui, &pal, label).clicked() {
                         confirm = true;
                     }

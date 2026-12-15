@@ -196,7 +196,7 @@ fn main() {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1380.0, 900.0])
-            .with_min_inner_size([1080.0, 700.0])
+            .with_min_inner_size([760.0, 560.0])
             .with_icon(window_icon().unwrap_or_default())
             .with_title("PrintBill"),
         centered: true,

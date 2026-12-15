@@ -26,7 +26,7 @@ impl App {
             },
         );
 
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let hint = self.t("Zoek op naam, school of nummer", "Search by name, school or number");
             let response = ui.add(
                 egui::TextEdit::singleline(&mut self.project_search)
@@ -46,7 +46,9 @@ impl App {
         ui.add_space(14.0);
 
         if self.projects.is_empty() {
+            let full = ui.available_width();
             theme::card(&pal).show(ui, |ui| {
+                theme::constrain_width(ui, theme::card_content_width(full));
                 ui.vertical_centered(|ui| {
                     ui.add_space(14.0);
                     ui.label(
@@ -73,8 +75,16 @@ impl App {
         } else {
             let projects = self.projects.clone();
             let gap = 12.0;
-            let width = (ui.available_width() - 2.0 * gap) / 3.0;
-            for chunk in projects.chunks(3) {
+            let available = ui.available_width();
+            let cols = if available >= 960.0 {
+                3
+            } else if available >= 640.0 {
+                2
+            } else {
+                1
+            };
+            let width = ((available - gap * (cols as f32 - 1.0)) / cols as f32).floor();
+            for chunk in projects.chunks(cols) {
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = gap;
                     for project in chunk {
@@ -87,7 +97,7 @@ impl App {
                             .stroke(egui::Stroke::new(1.0, pal.border))
                             .inner_margin(egui::Margin::same(16.0))
                             .show(ui, |ui| {
-                                ui.set_width(width - 32.0);
+                                theme::constrain_width(ui, width - 32.0);
                                 ui.vertical(|ui| {
                                 ui.horizontal(|ui| {
                                     let (rect, _) = ui.allocate_exact_size(Vec2::splat(34.0), egui::Sense::hover());
@@ -199,8 +209,8 @@ impl App {
                             remove = project.id;
                         }
                     }
-                    if chunk.len() < 3 {
-                        ui.add_space(width * (3 - chunk.len()) as f32);
+                    if chunk.len() < cols {
+                        ui.add_space(width * (cols - chunk.len()) as f32);
                     }
                 });
                 ui.add_space(12.0);

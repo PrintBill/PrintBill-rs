@@ -33,17 +33,22 @@ impl App {
             },
         );
 
-        // Key figures
-        let width = (ui.available_width() - 3.0 * 12.0) / 4.0;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 12.0;
-            stat_card(
-                ui,
-                &pal,
-                width,
+        // Key figures: 4 columns on a wide window, 2 or 1 on a narrow one.
+        let full = ui.available_width();
+        let gap = 12.0;
+        let cols = if full >= 900.0 {
+            4
+        } else if full >= 520.0 {
+            2
+        } else {
+            1
+        };
+        let width = ((full - gap * (cols as f32 - 1.0)) / cols as f32).floor();
+        let cards: Vec<(&str, String, String, Color32, &str)> = vec![
+            (
                 self.t("Openstaand", "Outstanding"),
-                &format::money(self.stats.unpaid_cents),
-                &format!(
+                format::money(self.stats.unpaid_cents),
+                format!(
                     "{} {} {}",
                     self.open_count,
                     self.t("open", "open"),
@@ -51,34 +56,25 @@ impl App {
                 ),
                 pal.warning,
                 "\u{20ac}",
-            );
-            stat_card(
-                ui,
-                &pal,
-                width,
+            ),
+            (
                 self.t("Nieuwe prints", "New prints"),
-                &self.stats.new_count.to_string(),
-                self.t("Klaar om te beoordelen", "Ready to review"),
+                self.stats.new_count.to_string(),
+                self.t("Klaar om te beoordelen", "Ready to review").to_string(),
                 pal.info,
                 "\u{2192}",
-            );
-            stat_card(
-                ui,
-                &pal,
-                width,
+            ),
+            (
                 self.t("Totaal gewicht", "Total weight"),
-                &format::grams(self.stats.total_grams),
-                &format!("{} {}", self.stats.print_count, self.print_word(self.stats.print_count)),
+                format::grams(self.stats.total_grams),
+                format!("{} {}", self.stats.print_count, self.print_word(self.stats.print_count)),
                 pal.accent,
                 "\u{25cf}",
-            );
-            stat_card(
-                ui,
-                &pal,
-                width,
+            ),
+            (
                 self.t("Afrekeningen", "Statements"),
-                &self.stats.invoice_count.to_string(),
-                &format!(
+                self.stats.invoice_count.to_string(),
+                format!(
                     "{} {} {}",
                     self.stats.paid_count,
                     self.print_word(self.stats.paid_count),
@@ -86,83 +82,50 @@ impl App {
                 ),
                 pal.success,
                 "\u{20ac}",
-            );
-        });
-        ui.add_space(16.0);
-
-        // Chart and quick panel
-        let chart_width = (ui.available_width() - 16.0) * 0.62;
-        ui.horizontal_top(|ui| {
-            ui.allocate_ui_with_layout(
-                Vec2::new(chart_width, 0.0),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    theme::card(&pal).show(ui, |ui| {
-                        ui.set_width(chart_width - 36.0);
-                        ui.vertical(|ui| {
-                        ui.horizontal(|ui| {
-                            ui.vertical(|ui| {
-                                ui.label(
-                                    RichText::new(self.t("Kosten per maand", "Cost per month"))
-                                        .size(15.0)
-                                        .family(theme::bold())
-                                        .color(pal.text),
-                                );
-                                ui.label(
-                                    RichText::new(self.t(
-                                        "Materiaal, stroom en machine per importmaand",
-                                        "Material, power and machine per import month",
-                                    ))
-                                    .size(11.0)
-                                    .color(pal.muted),
-                                );
-                            });
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.label(
-                                    RichText::new(format::money(
-                                        self.months.iter().map(|(_, value)| *value).sum(),
-                                    ))
-                                    .size(16.0)
-                                    .family(theme::bold())
-                                    .color(pal.text),
-                                );
-                            });
-                        });
-                        ui.add_space(10.0);
-                        month_chart(ui, &pal, &self.months, self.lang);
-                        });
-                    });
-                },
-            );
-            ui.add_space(16.0);
-            ui.vertical(|ui| {
-                theme::card(&pal).show(ui, |ui| {
-                    ui.set_width(ui.available_width() - 4.0);
-                    ui.label(
-                        RichText::new(self.t("Snelle acties", "Quick actions"))
-                            .size(15.0)
-                            .family(theme::bold())
-                            .color(pal.text),
-                    );
-                    ui.add_space(10.0);
-                    if theme::primary(ui, &pal, self.t("Nieuwe afrekening", "New statement")).clicked() {
-                        invoice_clicked = true;
-                    }
-                    if theme::secondary(ui, &pal, self.t("3MF-bestand importeren", "Import 3MF file")).clicked() {
-                        import_clicked = true;
-                    }
-                    if theme::secondary(ui, &pal, self.t("Alle prints bekijken", "View all prints")).clicked() {
-                        self.page = Page::Prints;
-                    }
-                    ui.add_space(12.0);
-                    theme::divider(ui, &pal);
-                    ui.add_space(10.0);
-                    theme::kv(ui, &pal, self.t("Geselecteerd", "Selected"), &self.stats.selected_count.to_string());
-                    theme::kv(ui, &pal, self.t("Afgerond", "Settled"), &self.stats.paid_count.to_string());
-                    theme::kv(ui, &pal, self.t("Gefilamenteerd", "Filament used"), &format::grams(self.stats.total_grams));
-                });
+            ),
+        ];
+        for chunk in cards.chunks(cols) {
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                for (label, value, hint, color, badge) in chunk {
+                    stat_card(ui, &pal, width, label, value, hint, *color, badge);
+                }
             });
-        });
+            ui.add_space(gap);
+        }
+        ui.add_space(4.0);
+
+        // Chart and quick panel: side by side on a wide window, stacked below
+        // the breakpoint, so no panel is cut off.
+        let full = ui.available_width();
+        let gap = 16.0;
+        if full < 860.0 {
+            cost_chart_card(ui, &pal, self, full);
+            ui.add_space(16.0);
+            quick_actions_card(self, ui, &pal, full, &mut invoice_clicked, &mut import_clicked);
+        } else {
+            let chart_width = ((full - gap) * 0.62).floor();
+            let side_width = (full - gap - chart_width).max(220.0);
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                ui.allocate_ui_with_layout(
+                    Vec2::new(chart_width, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        theme::constrain_width(ui, chart_width);
+                        cost_chart_card(ui, &pal, self, chart_width);
+                    },
+                );
+                ui.allocate_ui_with_layout(
+                    Vec2::new(side_width, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        theme::constrain_width(ui, side_width);
+                        quick_actions_card(self, ui, &pal, side_width, &mut invoice_clicked, &mut import_clicked);
+                    },
+                );
+            });
+        }
         ui.add_space(16.0);
 
         // Recent prints
@@ -252,6 +215,77 @@ impl App {
     }
 }
 
+fn cost_chart_card(ui: &mut egui::Ui, pal: &theme::Palette, app: &App, outer_width: f32) {
+    theme::card(pal).show(ui, |ui| {
+        theme::constrain_width(ui, theme::card_content_width(outer_width));
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.label(
+                    RichText::new(app.t("Kosten per maand", "Cost per month"))
+                        .size(15.0)
+                        .family(theme::bold())
+                        .color(pal.text),
+                );
+                ui.label(
+                    RichText::new(app.t(
+                        "Materiaal, stroom en machine per importmaand",
+                        "Material, power and machine per import month",
+                    ))
+                    .size(11.0)
+                    .color(pal.muted),
+                );
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    RichText::new(format::money(
+                        app.months.iter().map(|(_, value)| *value).sum(),
+                    ))
+                    .size(16.0)
+                    .family(theme::bold())
+                    .color(pal.text),
+                );
+            });
+        });
+        ui.add_space(10.0);
+        month_chart(ui, pal, &app.months, app.lang);
+    });
+}
+
+fn quick_actions_card(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    pal: &theme::Palette,
+    outer_width: f32,
+    invoice_clicked: &mut bool,
+    import_clicked: &mut bool,
+) {
+    theme::card(pal).show(ui, |ui| {
+        theme::constrain_width(ui, theme::card_content_width(outer_width));
+        ui.label(
+            RichText::new(app.t("Snelle acties", "Quick actions"))
+                .size(15.0)
+                .family(theme::bold())
+                .color(pal.text),
+        );
+        ui.add_space(10.0);
+        if theme::primary(ui, pal, app.t("Nieuwe afrekening", "New statement")).clicked() {
+            *invoice_clicked = true;
+        }
+        if theme::secondary(ui, pal, app.t("3MF-bestand importeren", "Import 3MF file")).clicked() {
+            *import_clicked = true;
+        }
+        if theme::secondary(ui, pal, app.t("Alle prints bekijken", "View all prints")).clicked() {
+            app.page = Page::Prints;
+        }
+        ui.add_space(12.0);
+        theme::divider(ui, pal);
+        ui.add_space(10.0);
+        theme::kv(ui, pal, app.t("Geselecteerd", "Selected"), &app.stats.selected_count.to_string());
+        theme::kv(ui, pal, app.t("Afgerond", "Settled"), &app.stats.paid_count.to_string());
+        theme::kv(ui, pal, app.t("Gefilamenteerd", "Filament used"), &format::grams(app.stats.total_grams));
+    });
+}
+
 fn stat_card(
     ui: &mut egui::Ui,
     pal: &theme::Palette,
@@ -274,7 +308,7 @@ fn stat_card(
             color: Color32::from_rgba_unmultiplied(8, 18, 40, 12),
         })
         .show(ui, |ui| {
-            ui.set_width(width - 32.0);
+            theme::constrain_width(ui, width - 32.0);
             ui.vertical(|ui| {
             ui.horizontal(|ui| {
                 theme::small_label(ui, label, pal);

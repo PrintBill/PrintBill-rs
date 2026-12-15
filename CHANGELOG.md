@@ -33,6 +33,22 @@ All notable changes are listed here. The format follows
   rounded corners and native frames for 16, 20, 24, 32, 40, 48, 64, 128 and
   256 px.
 
+### Fixed
+
+- Settings: the left and right cards no longer overlap; every control stays
+  inside its card.
+- Form fields in settings, the statement wizard and the edit dialogs use the
+  same aligned rows for labels, inputs and spacing.
+- The window layout is responsive: cards and buttons stack, wrap or scroll when
+  the window is made smaller, so no control is cut off.
+- Statement wizard: the Project dropdown is visible and the whole dialog
+  scrolls inside the window, so every field and button stays reachable.
+- Statements: the detail card sits next to the list again, and wide tables
+  scroll horizontally on small windows.
+- New **Reset database** button in Settings. After confirmation it removes all
+  PrintBill data (prints, projects, filaments, statements, counters, import
+  log and settings) and restores the default settings.
+
 [1.1.0]: https://github.com/PrintBill/PrintBill-rs/releases/tag/v1
 
 ## [1.0.1] - 2026-12-15
