@@ -136,7 +136,8 @@ and the uninstaller asks whether to keep or delete your data.
 - `src/theme.rs` - light and dark palettes, cards, buttons and navigation
 - `src/pages/` - one file per page and the dialogs
 - `src/app.rs` - state, actions, import loop and shell
-- `assets/` - logo, app icon and fonts
+- `assets/` - logo source, generated logo PNG's, app icon and fonts
+- `scripts/make_logo.py` - rebuilds the logo PNG's and the multi-size Windows icon
 - `installer/` - Inno Setup script and build script
 
 ## Data folders

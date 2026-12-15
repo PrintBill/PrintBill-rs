@@ -4,6 +4,17 @@ All notable changes are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). PrintBill uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- New PrintBill logo in the app, sidebar, window icon, executable icon,
+  installer and all PDF statements. The Windows icon is cropped to remove
+  excess padding, so the mark fills 82% of the icon at every size instead of
+  about 41%. `scripts/make_logo.py` regenerates the assets with transparent
+  rounded corners and native frames for 16, 20, 24, 32, 40, 48, 64, 128 and
+  256 px.
+
 ## [1.0.1] - 2026-12-15
 
 ### Changed
