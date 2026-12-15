@@ -218,6 +218,7 @@ pub struct App {
     pub confirm: Option<ConfirmAction>,
     pub toasts: Vec<Toast>,
     pub thumbs: Thumbs,
+    pub logo_texture: Option<egui::TextureHandle>,
     pub integrity: Option<(bool, String)>,
     pub settings_message: Option<String>,
     pub last_watch: Instant,
@@ -278,6 +279,7 @@ impl App {
             confirm: None,
             toasts: Vec::new(),
             thumbs: Thumbs::new(),
+            logo_texture: None,
             integrity: None,
             settings_message: None,
             last_watch: Instant::now(),
@@ -1184,16 +1186,36 @@ impl App {
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(38.0), egui::Sense::hover());
-                    ui.painter().rect_filled(rect, 10.0, pal.accent);
-                    ui.painter().text(
-                        rect.center(),
-                        egui::Align2::CENTER_CENTER,
-                        "PB",
-                        egui::FontId::new(15.0, theme::bold()),
-                        Color32::WHITE,
-                    );
-                    ui.add_space(2.0);
+                    if self.logo_texture.is_none() {
+                        if let Ok(image) = image::load_from_memory(include_bytes!("../assets/logo.png")) {
+                            let image = image.thumbnail(160, 160).to_rgba8();
+                            let size = [image.width() as usize, image.height() as usize];
+                            let color = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
+                            self.logo_texture = Some(ctx.load_texture(
+                                "printbill-sidebar-logo",
+                                color,
+                                egui::TextureOptions::LINEAR,
+                            ));
+                        }
+                    }
+                    if let Some(texture) = &self.logo_texture {
+                        ui.add(
+                            egui::Image::from_texture(texture)
+                                .fit_to_exact_size(Vec2::splat(38.0)),
+                        );
+                    } else {
+                        let (rect, _) =
+                            ui.allocate_exact_size(Vec2::splat(38.0), egui::Sense::hover());
+                        ui.painter().rect_filled(rect, 10.0, pal.accent);
+                        ui.painter().text(
+                            rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            "PB",
+                            egui::FontId::new(15.0, theme::bold()),
+                            Color32::WHITE,
+                        );
+                    }
+                    ui.add_space(6.0);
                     ui.vertical(|ui| {
                         ui.label(
                             RichText::new("PrintBill")
