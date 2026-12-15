@@ -68,6 +68,9 @@ Filename: "{app}\{#MyAppExeName}"; Description: "{#MyAppName} nu starten"; Flags
 var
   RemoveUserData: Boolean;
 
+procedure SHChangeNotify(EventId: LongInt; Flags: Cardinal; Item1: LongInt;
+  Item2: LongInt); external 'SHChangeNotify@shell32.dll stdcall';
+
 function PrintBillDataDir(): String;
 begin
   Result := ExpandConstant('{localappdata}\PrintBill');
@@ -119,6 +122,20 @@ begin
   RemoveIfEmpty(DataDir + '\Logs');
   RemoveIfEmpty(DataDir + '\Backups');
   RemoveIfEmpty(DataDir);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  ResultCode: Integer;
+begin
+  if CurStep = ssPostInstall then
+  begin
+    // Laat Windows de nieuwe pictogrammen direct oppikken.
+    SHChangeNotify($08000000, $0000, 0, 0);
+    if FileExists(ExpandConstant('{sys}\ie4uinit.exe')) then
+      Exec(ExpandConstant('{sys}\ie4uinit.exe'), '-show', '', SW_HIDE,
+           ewWaitUntilTerminated, ResultCode);
+  end;
 end;
 
 function InitializeUninstall(): Boolean;
