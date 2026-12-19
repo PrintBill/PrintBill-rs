@@ -6,6 +6,18 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.2.2] - 2026-12-20
+
+### Changed
+
+- **Fixed print pagination.** Print cards keep their fixed size and each page
+  holds at most two prints. The total overview gets its own page when it no
+  longer fits under the last print:
+  2 prints = 2 + total page; 3 prints = 2 + 1 with total;
+  4 prints = 2 + 2 + total page; 5 prints = 2 + 2 + 1 with total;
+  6 prints = 2 + 2 + 2 + total page, and so on.
+- The total overview on its own page starts at the top of the page.
+
 ## [1.2.1] - 2026-12-20
 
 ### Fixed

@@ -1238,8 +1238,15 @@ pub fn generate(
     let mut current: Vec<usize> = Vec::new();
     let mut used = 0.0;
     let mut avail = first_avail;
+    // Keep the print cards at their fixed size and put at most two on a
+    // page. Three prints become 2 + (1 with total); four prints become
+    // 2 + 2 + (total on its own page); five prints become 2 + 2 + (1 with
+    // total), and so on.
+    const MAX_PRINTS_PER_PAGE: usize = 2;
     for index in 0..items.len() {
-        if !current.is_empty() && used + heights[index] > avail {
+        if !current.is_empty()
+            && (current.len() >= MAX_PRINTS_PER_PAGE || used + heights[index] > avail)
+        {
             pages.push(std::mem::take(&mut current));
             used = 0.0;
             avail = cont_avail;
@@ -1256,32 +1263,9 @@ pub fn generate(
         .unwrap_or(0.0);
     let last_avail = if pages.len() == 1 { first_avail } else { cont_avail };
     if last_used + totals_height > last_avail {
+        // The total overview does not fit under the last print. Give it its
+        // own page without moving prints to earlier/later pages.
         pages.push(Vec::new());
-    }
-    // If the total overview moved to a new page, bring the last prints along
-    // so that the final page is not nearly empty.
-    if pages.len() >= 2 && pages.last().map(|page| page.is_empty()).unwrap_or(false) {
-        let mut moved_height = 0.0;
-        loop {
-            let Some((last_page, rest)) = pages.split_last_mut() else {
-                break;
-            };
-            let Some(prev) = rest.last_mut() else {
-                break;
-            };
-            // Keep the pages in balance: move a print only while the previous
-            // page stays fuller than the final page.
-            if prev.len() <= 1 || prev.len() <= last_page.len() + 1 {
-                break;
-            }
-            let candidate = prev[prev.len() - 1];
-            if moved_height + heights[candidate] + totals_height > cont_avail {
-                break;
-            }
-            prev.pop();
-            moved_height += heights[candidate];
-            last_page.insert(0, candidate);
-        }
     }
     let total_pages = pages.len().max(1);
     doc.total_pages = total_pages;
@@ -1338,15 +1322,22 @@ pub fn generate(
         }
 
         if page_index + 1 == total_pages {
-            let natural_top = if page_items.is_empty() && !items.is_empty() {
-                y
+            let totals_only_page = page_items.is_empty() && !items.is_empty();
+            let natural_top = if totals_only_page {
+                // A page with only the total overview starts at the top so
+                // the whole page is used for it.
+                PAGE_H - 45.0
             } else {
                 y - 1.0
             };
             // Keep the total overview at the foot of the last page. When the
             // prints reach that point, the overview simply follows them.
             let anchor_top = 28.0 + doc.tail_reserve(invoice) + Doc::totals_height(invoice);
-            let top = natural_top.min(anchor_top);
+            let top = if totals_only_page {
+                natural_top
+            } else {
+                natural_top.min(anchor_top)
+            };
             let total_bottom = doc.total_overview(invoice, items, top);
 
             // Payment details sit directly below the total. Bank details are
@@ -1634,5 +1625,24 @@ mod preview_tests {
         five_invoice.notes = "Geprint in opdracht van de opleiding. Levering na goedkeuring.".to_string();
         let path = generate(&five_invoice, &five, &out, Lang::Nl, &professional).unwrap();
         println!("professional-five: {}", path.display());
+
+        for (count, number, suffix) in [(2usize, "PB-2026-016", "two"), (4usize, "PB-2026-017", "four"), (6usize, "PB-2026-018", "six")] {
+            let list: Vec<InvoiceItem> = (0..count)
+                .map(|index| {
+                    item(
+                        (index + 1) as i64,
+                        &format!("Onderdeel {:02}", index + 1),
+                        20.0 + index as f64,
+                        100,
+                    )
+                })
+                .collect();
+            let mut inv = sample_invoice(number, count as i64, 555);
+            inv.material_cost_cents = 500;
+            inv.energy_cost_cents = 55;
+            inv.project_name = "Behuizing".to_string();
+            let path = generate(&inv, &list, &out, Lang::Nl, &personal).unwrap();
+            println!("personal-{suffix}: {}", path.display());
+        }
     }
 }
