@@ -9,8 +9,8 @@ fn main() {
     res.set("ProductName", "PrintBill");
     res.set("CompanyName", "PrintBill");
     res.set("LegalCopyright", "Copyright (c) 2026 PrintBill");
-    res.set("FileVersion", "1.2.0.0");
-    res.set("ProductVersion", "1.2.0");
+    res.set("FileVersion", "1.2.1.0");
+    res.set("ProductVersion", "1.2.1");
     res.set("OriginalFilename", "PrintBill.exe");
     let _ = res.compile();
 }

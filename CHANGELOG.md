@@ -6,6 +6,20 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-20
+
+### Fixed
+
+- **New filament colour triggers the price popup again.** Filament matching
+  now checks the colour. A different or unset colour no longer reuses a
+  profile of another colour, so a new profile is created and the "Set filament
+  price" popup appears.
+- **Statement wizard keeps the filament details.** Candidate prints now load
+  their filament rows, so the PDF shows the filament name, colour, weight,
+  price per kilogram and cost instead of the fallback "Filament —" row.
+- A filament without type, name or filament ID still gets a profile and a
+  price popup.
+
 ## [1.2.0] - 2026-12-19
 
 ### Changed

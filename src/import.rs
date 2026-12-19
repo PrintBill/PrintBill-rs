@@ -112,9 +112,7 @@ fn prepare_usages(
             &parsed.name,
         );
         let mut created = false;
-        if profile.is_none()
-            && (!parsed.filament_type.is_empty() || !parsed.name.is_empty() || !filament_key.is_empty())
-        {
+        if profile.is_none() {
             let brand = if !parsed.brand.is_empty() {
                 parsed.brand.clone()
             } else if !filament_key.is_empty() {

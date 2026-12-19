@@ -811,7 +811,16 @@ impl App {
     // -- invoices ----------------------------------------------------
     pub fn start_wizard(&mut self) {
         let filters = PrintFilters { status: "open".to_string(), ..Default::default() };
-        let candidates = self.db.list_prints(&filters);
+        let mut candidates = self.db.list_prints(&filters);
+        // list_prints skips the filament rows; the statement needs them for the
+        // filament table and the price check, so load the full print records.
+        for job in candidates.iter_mut() {
+            if let Some(id) = job.id {
+                if let Some(full) = self.db.get_print(id) {
+                    *job = full;
+                }
+            }
+        }
         if candidates.is_empty() {
             self.toast(
                 self.t("Er zijn geen open prints om af te rekenen.", "There are no open prints to settle."),

@@ -602,27 +602,19 @@ PRAGMA foreign_keys = ON;
         if tray.trim().is_empty() {
             return None;
         }
-        let mut sql = "SELECT * FROM filament_profiles WHERE (lower(tray_info_idx)=lower(?1) OR lower(filament_id)=lower(?1))".to_string();
-        if !material.trim().is_empty() {
-            sql.push_str(" AND lower(material)=lower(?2)");
-        }
-        if !color.trim().is_empty() {
-            if material.trim().is_empty() {
-                sql.push_str(" AND upper(color_hex)=upper(?2)");
-            } else {
-                sql.push_str(" AND upper(color_hex)=upper(?3)");
-            }
-        }
-        sql.push_str(" ORDER BY id LIMIT 1");
         let color = normalize_color(color);
-        let mut stmt = self.conn.prepare(&sql).ok()?;
+        let mut sql = "SELECT * FROM filament_profiles WHERE (lower(tray_info_idx)=lower(?1) OR lower(filament_id)=lower(?1))".to_string();
         let mut values: Vec<&dyn rusqlite::ToSql> = vec![&tray];
         if !material.trim().is_empty() {
+            sql.push_str(" AND lower(material)=lower(?)");
             values.push(&material);
         }
-        if !color.is_empty() {
-            values.push(&color);
-        }
+        // The colour is part of the filament identity. A different colour is a
+        // different filament and must get its own profile and price popup.
+        sql.push_str(" AND upper(color_hex)=upper(?)");
+        values.push(&color);
+        sql.push_str(" ORDER BY id LIMIT 1");
+        let mut stmt = self.conn.prepare(&sql).ok()?;
         stmt.query_row(rusqlite::params_from_iter(values), row_to_profile).optional().ok().flatten()
     }
 
@@ -662,25 +654,15 @@ PRAGMA foreign_keys = ON;
             }
         }
         if !brand.trim().is_empty() && !name.trim().is_empty() {
-            let mut sql = "SELECT * FROM filament_profiles WHERE lower(brand)=lower(?1) AND lower(name)=lower(?2)".to_string();
-            let use_color = !color.is_empty() && color != "#808080";
-            if use_color {
-                sql.push_str(" AND upper(color_hex)=upper(?3)");
-            }
-            sql.push_str(" ORDER BY id LIMIT 1");
-            if let Ok(mut stmt) = self.conn.prepare(&sql) {
-                let result = if use_color {
-                    stmt.query_row(params![brand, name, color], row_to_profile).optional()
-                } else {
-                    stmt.query_row(params![brand, name], row_to_profile).optional()
-                };
-                if let Ok(Some(profile)) = result {
+            let sql = "SELECT * FROM filament_profiles WHERE lower(brand)=lower(?1) AND lower(name)=lower(?2) AND upper(color_hex)=upper(?3) ORDER BY id LIMIT 1";
+            if let Ok(mut stmt) = self.conn.prepare(sql) {
+                if let Ok(Some(profile)) = stmt
+                    .query_row(params![brand, name, color], row_to_profile)
+                    .optional()
+                {
                     return Some(profile);
                 }
             }
-        }
-        if !tray.trim().is_empty() {
-            return self.find_filament_by_tray(tray, "", "");
         }
         None
     }
@@ -1854,4 +1836,45 @@ fn row_to_invoice_item(row: &Row<'_>) -> rusqlite::Result<InvoiceItem> {
         total_cents: row.get("total_cents")?,
         thumbnail_path: row.get("thumbnail_path")?,
     })
+}
+
+#[cfg(test)]
+mod import_match_tests {
+    use super::*;
+
+    #[test]
+    fn new_colour_does_not_reuse_a_profile_with_another_colour() {
+        let dir = std::env::temp_dir().join(format!("printbill-db-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let db = Db::open(&dir.join("printbill.db")).unwrap();
+        let profile = FilamentProfile {
+            name: "PLA Basic".to_string(),
+            brand: "Bambu Lab".to_string(),
+            material: "PLA".to_string(),
+            color_hex: "#8E9089".to_string(),
+            purchase_price_cents: 2000,
+            roll_weight_g: 1000.0,
+            tray_info_idx: "GFA00".to_string(),
+            filament_id: "GFA00".to_string(),
+            price_set: true,
+            ..Default::default()
+        };
+        let id = db.add_filament(&profile).unwrap();
+
+        // Same tray and material, but a colour that is not configured yet.
+        assert!(db
+            .find_filament_for_import("GFA00", "PLA", "#475944", "Bambu Lab", "PLA Basic")
+            .is_none());
+        // An unset colour must also create a new profile instead of silently
+        // reusing another colour.
+        assert!(db
+            .find_filament_for_import("GFA00", "PLA", "#808080", "Bambu Lab", "PLA Basic")
+            .is_none());
+        // The exact same colour still matches the existing profile.
+        let found = db
+            .find_filament_for_import("GFA00", "PLA", "#8E9089", "Bambu Lab", "PLA Basic")
+            .expect("same colour should match");
+        assert_eq!(found.id, Some(id));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
