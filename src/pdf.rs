@@ -1,7 +1,7 @@
-//! Invoice PDF. A clean A4 document with a dark header, a print table with a
-//! small preview per print, and a clear totals block. In professional mode the
-//! company details and the billed-to block are added; personal mode keeps the
-//! same layout without those business elements.
+//! Invoice PDF. A clean A4 document with the PrintBill header, one card per
+//! print with its preview and filaments, and a total overview at the end. In
+//! professional mode the company details and the billed-to block are added;
+//! personal mode keeps the same layout without those business elements.
 
 use std::fs::File;
 use std::io::{BufWriter, Cursor};
@@ -19,7 +19,6 @@ const PAGE_H: f32 = 297.0;
 const MARGIN: f32 = 18.0;
 const RIGHT: f32 = PAGE_W - MARGIN;
 const CONTENT_W: f32 = PAGE_W - 2.0 * MARGIN;
-const PER_PAGE: usize = 5;
 
 /// Business details for the PDF. Personal mode ignores all company fields.
 #[derive(Clone, Debug, Default)]
@@ -84,6 +83,15 @@ impl Ink {
     const BORDER: (f32, f32, f32) = (0.855, 0.890, 0.910);
     const LIGHT: (f32, f32, f32) = (0.961, 0.973, 0.980);
     const WHITE: (f32, f32, f32) = (1.0, 1.0, 1.0);
+}
+
+#[derive(Clone, Debug)]
+struct FilamentLine {
+    name: String,
+    color: String,
+    grams: f64,
+    price_per_kg_cents: i64,
+    cost_cents: i64,
 }
 
 struct Doc<'a> {
@@ -333,62 +341,6 @@ impl<'a> Doc<'a> {
             baseline -= line_height;
         }
         last
-    }
-
-    fn summary_strip(&self, invoice: &Invoice, top: f32) -> f32 {
-        let height = 21.0;
-        let bottom = top - height;
-        self.rect(MARGIN, bottom, CONTENT_W, height, Ink::LIGHT);
-        self.rect(MARGIN, bottom, 2.4, height, Ink::ACCENT);
-
-        let project = invoice.project_name.trim();
-        let has_project = !project.is_empty();
-        let mut cells: Vec<(&str, String, bool)> = vec![
-            (self.t("DOCUMENT", "DOCUMENT"), invoice.document_number.clone(), false),
-            (self.t("DATUM", "DATE"), format::date(&invoice.created_at), false),
-            (self.t("PRINTS", "PRINTS"), invoice.print_count.to_string(), false),
-        ];
-        if has_project {
-            cells.push((self.t("PROJECT", "PROJECT"), project.to_string(), false));
-        }
-        cells.push((self.t("TOTAAL", "TOTAL"), format::money(invoice.total_cents), true));
-
-        let widths: Vec<f32> = if has_project {
-            vec![40.0, 34.0, 22.0, 40.0, 38.0]
-        } else {
-            vec![50.0, 42.0, 30.0, 52.0]
-        };
-        let label_y = top - 7.1;
-        let value_y = top - 14.9;
-        let mut x = MARGIN;
-        for (index, ((label, value, is_total), width)) in
-            cells.iter().zip(widths.iter()).enumerate()
-        {
-            if index > 0 {
-                self.rect(x - 0.125, bottom + 5.0, 0.25, height - 10.0, Ink::BORDER);
-            }
-            let max_text = width - 11.0;
-            let value_size = if *is_total { 11.2 } else { 9.8 };
-            let value_color = if *is_total { Ink::ACCENT } else { Ink::NAVY };
-            self.text(
-                &Self::fit(label, 6.4, true, max_text),
-                6.4,
-                x + 7.0,
-                label_y,
-                Ink::MUTED,
-                true,
-            );
-            self.text(
-                &Self::fit(value, value_size, true, max_text),
-                value_size,
-                x + 7.0,
-                value_y,
-                value_color,
-                true,
-            );
-            x += width;
-        }
-        bottom
     }
 
     fn labeled_row(
@@ -739,6 +691,335 @@ impl<'a> Doc<'a> {
         );
         true
     }
+
+    fn filament_lines(item: &InvoiceItem) -> Vec<FilamentLine> {
+        let mut out: Vec<FilamentLine> = Vec::new();
+        if let Ok(values) = serde_json::from_str::<Vec<serde_json::Value>>(&item.filaments_json) {
+            for value in values {
+                let text_of = |key: &str| {
+                    value
+                        .get(key)
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .trim()
+                        .to_string()
+                };
+                let brand = text_of("brand");
+                let kind = text_of("type");
+                let name = text_of("name");
+                let mut material = if !kind.is_empty() {
+                    kind.clone()
+                } else if !name.is_empty() {
+                    name.clone()
+                } else {
+                    String::new()
+                };
+                if material.is_empty() {
+                    material = item.filament_summary.trim().to_string();
+                }
+                let label = if !brand.is_empty() && !material.is_empty() {
+                    format!("{brand} · {material}")
+                } else if !material.is_empty() {
+                    material
+                } else {
+                    brand
+                };
+                let grams = value.get("grams").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                let price = value
+                    .get("price_per_kg_cents")
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(0);
+                let cost = value
+                    .get("material_cost_cents")
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(0);
+                let color = text_of("color");
+                if label.is_empty() && grams <= 0.0 && cost == 0 && color.is_empty() {
+                    continue;
+                }
+                out.push(FilamentLine {
+                    name: if label.is_empty() {
+                        "Filament".to_string()
+                    } else {
+                        label
+                    },
+                    color,
+                    grams,
+                    price_per_kg_cents: price,
+                    cost_cents: cost,
+                });
+            }
+        }
+        if out.is_empty() {
+            // Old statements without a filament payload keep one summary row.
+            out.push(FilamentLine {
+                name: if item.filament_summary.trim().is_empty() {
+                    "Filament".to_string()
+                } else {
+                    item.filament_summary.trim().to_string()
+                },
+                color: String::new(),
+                grams: item.total_grams,
+                price_per_kg_cents: 0,
+                cost_cents: item.material_cost_cents,
+            });
+        }
+        out
+    }
+
+    fn item_height(item: &InvoiceItem) -> f32 {
+        let rows = Self::filament_lines(item).len().max(1) as f32;
+        23.0 + 5.0 + 5.0 + rows * 5.0 + 6.5
+    }
+
+    fn swatch(&self, hex: &str, x: f32, y: f32) -> f32 {
+        let raw = hex.trim().trim_start_matches('#');
+        if raw.len() != 6 {
+            return 0.0;
+        }
+        let parse = |part: &str| u8::from_str_radix(part, 16).ok();
+        let (Some(r), Some(g), Some(b)) = (
+            parse(&raw[0..2]),
+            parse(&raw[2..4]),
+            parse(&raw[4..6]),
+        ) else {
+            return 0.0;
+        };
+        let fill = (
+            r as f32 / 255.0,
+            g as f32 / 255.0,
+            b as f32 / 255.0,
+        );
+        self.rect(x, y - 0.4, 2.4, 2.4, fill);
+        // A thin border keeps white and very light colours visible on paper.
+        self.hline(x, x + 2.4, y + 2.0, 0.2, Ink::BORDER);
+        self.hline(x, x + 2.4, y - 0.4, 0.2, Ink::BORDER);
+        self.rect(x - 0.2, y - 0.4, 0.2, 2.4, Ink::BORDER);
+        self.rect(x + 2.4, y - 0.4, 0.2, 2.4, Ink::BORDER);
+        4.0
+    }
+
+    fn item_card(&self, number: usize, item: &InvoiceItem, top: f32) -> f32 {
+        let card_h = 23.0;
+        let bottom = top - card_h;
+        self.rect(MARGIN, bottom, CONTENT_W, card_h, Ink::LIGHT);
+
+        let thumb = 18.0;
+        let tx = MARGIN + 4.0;
+        let ty = bottom + (card_h - thumb) / 2.0;
+        self.rect(tx, ty, thumb, thumb, Ink::WHITE);
+        if !self.thumbnail(&item.thumbnail_path, tx, ty, thumb) {
+            self.text("3D", 5.5, tx + 5.3, ty + 7.6, Ink::MUTED, true);
+        }
+
+        let text_x = tx + thumb + 5.0;
+        let max_w = RIGHT - text_x - 4.0;
+        let num = format!("{number:02}");
+        self.text(&num, 8.8, text_x, top - 7.1, Ink::MUTED, true);
+        let num_w = Doc::width(&num, 8.8, true);
+        let name = Doc::fit(&item.print_name, 9.6, true, max_w - num_w - 2.5);
+        self.text(&name, 9.6, text_x + num_w + 2.5, top - 7.1, Ink::NAVY, true);
+
+        let qty = item.quantity.max(1);
+        let unit = if qty == 1 {
+            self.t("exemplaar", "copy")
+        } else {
+            self.t("exemplaren", "copies")
+        };
+        let time = match self.lang {
+            Lang::Nl => format::duration(item.print_time_seconds),
+            Lang::En => format::duration_en(item.print_time_seconds),
+        };
+        let mut parts: Vec<String> = vec![format!("{qty} {unit}")];
+        if !item.printer_model.trim().is_empty() {
+            parts.push(item.printer_model.trim().to_string());
+        }
+        if item.print_time_seconds > 0 {
+            parts.push(time);
+        }
+        if item.total_grams > 0.0 {
+            parts.push(format::grams(item.total_grams));
+        }
+        let subtitle = Doc::fit(&parts.join(" · "), 7.0, false, max_w);
+        self.text(&subtitle, 7.0, text_x, top - 11.8, Ink::MUTED, false);
+
+        let line_y = top - 17.0;
+        let label1 = self.t("Filamentkosten", "Filament cost");
+        let value1 = format::money(item.material_cost_cents);
+        self.text(label1, 7.4, text_x, line_y, Ink::MUTED, false);
+        let x1 = text_x + Doc::width(label1, 7.4, false) + 1.6;
+        self.text(&value1, 7.8, x1, line_y, Ink::TEXT, true);
+        let x2 = x1 + Doc::width(&value1, 7.8, true) + 5.5;
+        let label2 = self.t("Printtotaal", "Print total");
+        self.text(label2, 7.4, x2, line_y, Ink::MUTED, false);
+        let x3 = x2 + Doc::width(label2, 7.4, false) + 1.6;
+        self.text(&format::money(item.total_cents), 7.8, x3, line_y, Ink::NAVY, true);
+        bottom
+    }
+
+    fn item_table(&self, item: &InvoiceItem, top: f32) -> f32 {
+        let lines = Self::filament_lines(item);
+        let col_color = MARGIN + 62.0;
+        let col_weight_r = MARGIN + 112.0;
+        let col_price_r = MARGIN + 152.0;
+        let head_y = top - 3.4;
+        self.text("FILAMENT", 5.7, MARGIN, head_y, Ink::MUTED, true);
+        self.text(self.t("KLEUR", "COLOUR"), 5.7, col_color, head_y, Ink::MUTED, true);
+        self.right(self.t("GEWICHT", "WEIGHT"), 5.7, col_weight_r, head_y, Ink::MUTED, true);
+        self.right(self.t("PRIJS / KG", "PRICE / KG"), 5.7, col_price_r, head_y, Ink::MUTED, true);
+        self.right(self.t("KOSTEN", "COST"), 5.7, RIGHT, head_y, Ink::MUTED, true);
+        self.hline(MARGIN, RIGHT, top - 5.0, 0.45, Ink::NAVY);
+
+        let row_h = 5.0;
+        let mut y = top - 5.0;
+        for (index, line) in lines.iter().enumerate() {
+            let baseline = y - 3.6;
+            let name = Doc::fit(&line.name, 7.2, false, col_color - MARGIN - 3.0);
+            self.text(&name, 7.2, MARGIN, baseline, Ink::TEXT, false);
+            let mut cx = col_color;
+            if !line.color.is_empty() {
+                cx += self.swatch(&line.color, cx, baseline + 0.2);
+                let color_w = col_weight_r - cx - 24.0;
+                let color_text = Doc::fit(&line.color, 7.0, false, color_w.max(8.0));
+                self.text(&color_text, 7.0, cx, baseline, Ink::TEXT, false);
+            } else {
+                self.text("—", 7.0, cx, baseline, Ink::MUTED, false);
+            }
+            self.right(&format::grams(line.grams), 7.2, col_weight_r, baseline, Ink::TEXT, false);
+            let price = if line.price_per_kg_cents > 0 {
+                format::money(line.price_per_kg_cents)
+            } else {
+                "—".to_string()
+            };
+            self.right(&price, 7.2, col_price_r, baseline, Ink::TEXT, false);
+            self.right(&format::money(line.cost_cents), 7.2, RIGHT, baseline, Ink::TEXT, false);
+            y -= row_h;
+            if index + 1 < lines.len() {
+                self.hline(MARGIN, RIGHT, y, 0.25, Ink::BORDER);
+            }
+        }
+        self.hline(MARGIN, RIGHT, y, 0.4, Ink::BORDER);
+        y
+    }
+
+    fn total_rows(invoice: &Invoice) -> usize {
+        1 + if invoice.include_electricity { 1 } else { 0 }
+            + if invoice.include_machine { 1 } else { 0 }
+            + if invoice.include_extra { 1 } else { 0 }
+    }
+
+    fn totals_height(invoice: &Invoice) -> f32 {
+        42.4 + Self::total_rows(invoice) as f32 * 6.2
+    }
+
+    fn tail_reserve(&self, invoice: &Invoice) -> f32 {
+        if !self.profile.professional {
+            return 0.0;
+        }
+        let mut height = 40.0;
+        let note = invoice.notes.trim();
+        if !note.is_empty() {
+            height += 8.0 + Self::wrap_lines(note, 7.5, false, CONTENT_W).len() as f32 * 4.6;
+        }
+        let footer_note = self.profile.company_footer.trim();
+        if !footer_note.is_empty() {
+            height += Self::wrap_lines(footer_note, 7.2, false, CONTENT_W).len() as f32 * 4.4 + 2.0;
+        }
+        height
+    }
+
+    fn total_overview(&self, invoice: &Invoice, items: &[InvoiceItem], top: f32) -> f32 {
+        self.text(
+            self.t("Totaaloverzicht", "Total summary"),
+            11.0,
+            MARGIN,
+            top,
+            Ink::NAVY,
+            true,
+        );
+
+        let strip_top = top - 6.5;
+        let strip_h = 17.0;
+        let strip_bottom = strip_top - strip_h;
+        self.rect(MARGIN, strip_bottom, CONTENT_W, strip_h, Ink::LIGHT);
+        self.rect(MARGIN, strip_bottom, 2.4, strip_h, Ink::ACCENT);
+
+        let mut printers: Vec<String> = Vec::new();
+        for item in items {
+            let model = item.printer_model.trim();
+            if !model.is_empty() && !printers.iter().any(|p| p.eq_ignore_ascii_case(model)) {
+                printers.push(model.to_string());
+            }
+        }
+        let printer_text = if printers.is_empty() {
+            "—".to_string()
+        } else {
+            printers.join(", ")
+        };
+        let time = match self.lang {
+            Lang::Nl => format::duration(invoice.total_time_seconds),
+            Lang::En => format::duration_en(invoice.total_time_seconds),
+        };
+        let cells: Vec<(&str, String)> = vec![
+            (self.t("AANTAL PRINTS", "PRINTS"), invoice.print_count.to_string()),
+            (self.t("TOTAAL GEWICHT", "TOTAL WEIGHT"), format::grams(invoice.total_grams)),
+            (self.t("TOTALE PRINTTIJD", "TOTAL PRINT TIME"), time),
+            (self.t("PRINTERMODEL", "PRINTER MODEL"), printer_text),
+        ];
+        let inner_x = MARGIN + 2.4 + 5.0;
+        let inner_w = CONTENT_W - 2.4 - 10.0;
+        let cell_w = inner_w / cells.len() as f32;
+        let label_y = strip_top - 5.8;
+        let value_y = strip_top - 12.6;
+        for (index, (label, value)) in cells.iter().enumerate() {
+            let x = inner_x + index as f32 * cell_w + 2.0;
+            let max_w = cell_w - 4.0;
+            self.text(&Self::fit(label, 5.7, true, max_w), 5.7, x, label_y, Ink::MUTED, true);
+            self.text(&Self::fit(value, 9.2, true, max_w), 9.2, x, value_y, Ink::NAVY, true);
+        }
+
+        let mut rows: Vec<(&str, i64)> = Vec::new();
+        rows.push((self.t("Materiaalkosten", "Material costs"), invoice.material_cost_cents));
+        if invoice.include_electricity {
+            rows.push((self.t("Elektriciteit", "Electricity"), invoice.energy_cost_cents));
+        }
+        if invoice.include_machine {
+            rows.push((self.t("Machine", "Machine"), invoice.machine_cost_cents));
+        }
+        if invoice.include_extra {
+            rows.push((self.t("Overige kosten", "Other costs"), invoice.extra_cost_cents));
+        }
+        let label_x = MARGIN + CONTENT_W * 0.52;
+        let mut y = strip_bottom - 6.4;
+        for (label, amount) in &rows {
+            self.text(label, 8.4, label_x, y, Ink::TEXT, false);
+            self.right(&format::money(*amount), 8.8, RIGHT - 5.0, y, Ink::NAVY, true);
+            y -= 6.2;
+        }
+
+        let bar_top = y - 1.0;
+        let bar_h = 11.5;
+        let bar_bottom = bar_top - bar_h;
+        self.rect(MARGIN, bar_bottom, CONTENT_W, bar_h, Ink::NAVY);
+        self.text(
+            self.t("EINDTOTAAL", "GRAND TOTAL"),
+            8.8,
+            MARGIN + 7.0,
+            bar_bottom + 4.1,
+            Ink::WHITE,
+            true,
+        );
+        self.right(
+            &format::money(invoice.total_cents),
+            12.5,
+            RIGHT - 7.0,
+            bar_bottom + 3.8,
+            Ink::WHITE,
+            true,
+        );
+        bar_bottom
+    }
+
 }
 
 fn load_logo() -> Option<::image::DynamicImage> {
@@ -833,161 +1114,154 @@ pub fn generate(
         total_pages: 1,
     };
 
-    let has_professional_notes = profile.professional
-        && (!invoice.notes.trim().is_empty() || !profile.company_footer.trim().is_empty());
-    let mut per_page = PER_PAGE;
-    if has_professional_notes && items.len() >= 4 && items.len() <= PER_PAGE {
-        per_page = items.len() - 1;
+    let bottom_limit = 23.0;
+    let first_items_top;
+
+    // Draw the first page header and the party blocks before pagination, so the
+    // print cards use exactly the space that is left on the page.
+    doc.header(invoice, false);
+    let party_top = PAGE_H - 45.0;
+    let party_gap = 8.0;
+    let party_width = (CONTENT_W - party_gap) / 2.0;
+    let right_col = MARGIN + CONTENT_W - party_width;
+    let mut last_party: Option<f32> = None;
+    if profile.professional {
+        last_party = Some(doc.sender_block(party_top, party_width));
+        if let Some(recipient_last) =
+            doc.recipient_block(invoice, party_top, right_col, party_width, true)
+        {
+            last_party = Some(last_party.map_or(recipient_last, |value| value.min(recipient_last)));
+        }
+    } else if let Some(recipient_last) =
+        doc.recipient_block(invoice, party_top, MARGIN, party_width, false)
+    {
+        last_party = Some(recipient_last);
     }
-    let chunks: Vec<&[InvoiceItem]> = if items.is_empty() {
-        vec![&[]]
-    } else {
-        items.chunks(per_page).collect()
+    let first_heading_y = match last_party {
+        Some(last) => last - 9.5,
+        None => PAGE_H - 54.0,
     };
-    let total_pages = chunks.len();
+    first_items_top = first_heading_y - 6.5;
+
+    // Pack the print blocks into pages. The total overview always sits below
+    // the last print on the final page, with room for payment details.
+    let heights: Vec<f32> = items.iter().map(Doc::item_height).collect();
+    let totals_height = Doc::totals_height(invoice) + doc.tail_reserve(invoice) + 5.0;
+    let cont_items_top = PAGE_H - 33.0 - 6.5;
+    let first_avail = first_items_top - bottom_limit;
+    let cont_avail = cont_items_top - bottom_limit;
+    let mut pages: Vec<Vec<usize>> = Vec::new();
+    let mut current: Vec<usize> = Vec::new();
+    let mut used = 0.0;
+    let mut avail = first_avail;
+    for index in 0..items.len() {
+        if !current.is_empty() && used + heights[index] > avail {
+            pages.push(std::mem::take(&mut current));
+            used = 0.0;
+            avail = cont_avail;
+        }
+        used += heights[index];
+        current.push(index);
+    }
+    if !current.is_empty() || pages.is_empty() {
+        pages.push(current);
+    }
+    let last_used: f32 = pages
+        .last()
+        .map(|page| page.iter().map(|&index| heights[index]).sum())
+        .unwrap_or(0.0);
+    let last_avail = if pages.len() == 1 { first_avail } else { cont_avail };
+    if last_used + totals_height > last_avail {
+        pages.push(Vec::new());
+    }
+    // If the total overview moved to a new page, bring the last prints along
+    // so that the final page is not nearly empty.
+    if pages.len() >= 2 && pages.last().map(|page| page.is_empty()).unwrap_or(false) {
+        let mut moved_height = 0.0;
+        loop {
+            let Some((last_page, rest)) = pages.split_last_mut() else {
+                break;
+            };
+            let Some(prev) = rest.last_mut() else {
+                break;
+            };
+            if prev.len() <= 1 {
+                break;
+            }
+            let candidate = prev[prev.len() - 1];
+            if moved_height + heights[candidate] + totals_height > cont_avail {
+                break;
+            }
+            prev.pop();
+            moved_height += heights[candidate];
+            last_page.insert(0, candidate);
+        }
+    }
+    let total_pages = pages.len().max(1);
     doc.total_pages = total_pages;
 
-    for (index, chunk) in chunks.iter().enumerate() {
-        if index > 0 {
-            doc.new_page(invoice, true);
-        } else {
-            doc.header(invoice, false);
-        }
+    let mut running_number = 0usize;
+    for (page_index, page_items) in pages.iter().enumerate() {
         let mut y;
-        if index == 0 {
-            let body_top = PAGE_H - 46.0;
-            let summary_bottom = doc.summary_strip(invoice, body_top);
-            let party_top = summary_bottom - 8.5;
-            let party_gap = 8.0;
-            let party_width = (CONTENT_W - party_gap) / 2.0;
-            let recipient_width = party_width;
-            let right_col = MARGIN + CONTENT_W - recipient_width;
-            let mut last_party: Option<f32> = None;
-            if profile.professional {
-                last_party = Some(doc.sender_block(party_top, party_width));
-                if let Some(recipient_last) =
-                    doc.recipient_block(invoice, party_top, right_col, recipient_width, true)
-                {
-                    last_party = Some(
-                        last_party.map_or(recipient_last, |value| value.min(recipient_last)),
-                    );
-                }
-            } else if let Some(recipient_last) =
-                doc.recipient_block(invoice, party_top, MARGIN, party_width, false)
-            {
-                last_party = Some(recipient_last);
-            }
-            y = match last_party {
-                Some(last) => last - 10.0,
-                None => summary_bottom - 12.5,
-            };
-            doc.text(doc.t("Specificatie", "Details"), 12.0, MARGIN, y, Ink::NAVY, true);
+        if page_index == 0 {
+            doc.text(doc.t("Specificatie", "Details"), 12.0, MARGIN, first_heading_y, Ink::NAVY, true);
             let count = invoice.print_count;
             let unit = if count == 1 {
                 doc.t("print", "print")
             } else {
                 doc.t("prints", "prints")
             };
-            doc.right(&format!("{count} {unit}"), 7.4, RIGHT, y, Ink::MUTED, false);
-            y -= 7.0;
+            doc.right(&format!("{count} {unit}"), 7.4, RIGHT, first_heading_y, Ink::MUTED, false);
+            y = first_items_top;
         } else {
-            y = PAGE_H - 34.0;
-            doc.text(doc.t("Vervolg", "Continued"), 12.0, MARGIN, y, Ink::NAVY, true);
-            y -= 9.0;
+            doc.new_page(invoice, true);
+            if !page_items.is_empty() || items.is_empty() {
+                y = PAGE_H - 33.0;
+                doc.text(
+                    doc.t("Specificatie · vervolg", "Details · continued"),
+                    11.0,
+                    MARGIN,
+                    y,
+                    Ink::NAVY,
+                    true,
+                );
+                y -= 6.5;
+            } else {
+                y = PAGE_H - 35.0;
+            }
         }
 
-        // Specification table. The preview sits inside the description cell,
-        // so the numeric columns stay aligned like a real invoice.
-        doc.rect(MARGIN, y - 9.5, CONTENT_W, 9.5, Ink::NAVY);
-        doc.text("#", 6.6, MARGIN + 2.5, y - 5.6, Ink::WHITE, true);
-        doc.text(
-            doc.t("OMSCHRIJVING", "DESCRIPTION"),
-            6.4,
-            MARGIN + 12.5,
-            y - 5.6,
-            Ink::WHITE,
-            true,
-        );
-        doc.right(doc.t("GEWICHT", "WEIGHT"), 6.4, MARGIN + 122.0, y - 5.6, Ink::WHITE, true);
-        doc.right(doc.t("TIJD", "TIME"), 6.4, MARGIN + 144.0, y - 5.6, Ink::WHITE, true);
-        doc.right(doc.t("AANTAL", "QTY"), 6.4, MARGIN + 156.0, y - 5.6, Ink::WHITE, true);
-        doc.right(doc.t("BEDRAG", "AMOUNT"), 6.4, RIGHT - 3.0, y - 5.6, Ink::WHITE, true);
-        y -= 9.5;
-
-        if chunk.is_empty() {
-            doc.text(doc.t("Geen prints in deze afrekening.", "No prints in this statement."), 9.0, MARGIN, y - 8.0, Ink::MUTED, false);
-            y -= 15.0;
-        }
-
-        for (local, item) in chunk.iter().enumerate() {
-            let number = index * per_page + local + 1;
-            if local % 2 == 1 {
-                doc.rect(MARGIN, y - 15.0, CONTENT_W, 15.0, Ink::LIGHT);
-            }
-            doc.text(&number.to_string(), 7.6, MARGIN + 2.5, y - 8.4, Ink::MUTED, false);
-            doc.rect(MARGIN + 12.5, y - 13.0, 11.0, 11.0, Ink::LIGHT);
-            if !doc.thumbnail(&item.thumbnail_path, MARGIN + 12.5, y - 13.0, 11.0) {
-                doc.text("3D", 5.2, MARGIN + 16.7, y - 8.2, Ink::MUTED, true);
-            }
-            let has_summary = !item.filament_summary.is_empty();
-            let name = Doc::fit(&item.print_name, 8.3, true, 80.0);
-            let name_y = if has_summary { y - 6.3 } else { y - 8.6 };
-            doc.text(&name, 8.3, MARGIN + 27.0, name_y, Ink::TEXT, true);
-            if has_summary {
-                let summary = Doc::fit(&item.filament_summary, 6.4, false, 82.0);
-                doc.text(&summary, 6.4, MARGIN + 27.0, y - 10.4, Ink::MUTED, false);
-            }
-            doc.right(&format::grams(item.total_grams), 7.8, MARGIN + 122.0, y - 8.5, Ink::TEXT, false);
-            let item_time = match doc.lang {
-                Lang::Nl => format::duration(item.print_time_seconds),
-                Lang::En => format::duration_en(item.print_time_seconds),
-            };
-            doc.right(&item_time, 7.8, MARGIN + 144.0, y - 8.5, Ink::TEXT, false);
-            doc.right(&item.quantity.to_string(), 7.8, MARGIN + 156.0, y - 8.5, Ink::TEXT, false);
-            doc.right(&format::money(item.total_cents), 8.3, RIGHT - 3.0, y - 8.6, Ink::NAVY, true);
-            doc.hline(MARGIN, RIGHT, y - 15.0, 0.3, Ink::BORDER);
-            y -= 15.0;
-        }
-
-        if index + 1 == total_pages {
-            y -= 8.0;
-            let mut rows: Vec<(&str, i64)> = Vec::new();
-            rows.push((doc.t("Materialen", "Materials"), invoice.material_cost_cents));
-            if invoice.include_electricity {
-                rows.push((doc.t("Elektriciteit", "Electricity"), invoice.energy_cost_cents));
-            }
-            if invoice.include_machine {
-                rows.push((doc.t("Machine", "Machine"), invoice.machine_cost_cents));
-            }
-            if invoice.include_extra {
-                rows.push((doc.t("Overige kosten", "Other costs"), invoice.extra_cost_cents));
-            }
-            let row_h = 8.0;
-            let top_pad = 2.5;
-            let bottom_pad = 1.0;
-            let total_h = 14.0;
-            let panel_h = top_pad + rows.len() as f32 * row_h + bottom_pad + total_h;
-            let total_bottom = y - panel_h;
-            doc.rect(MARGIN, total_bottom, CONTENT_W, panel_h, Ink::LIGHT);
-            for (row_index, (label, amount)) in rows.iter().enumerate() {
-                let row_top = y - top_pad - row_index as f32 * row_h;
-                let baseline = row_top - 5.0;
-                doc.text(label, 8.2, MARGIN + 8.0, baseline, Ink::MUTED, false);
-                doc.right(&format::money(*amount), 8.6, RIGHT - 8.0, baseline, Ink::TEXT, true);
-                if row_index + 1 < rows.len() {
-                    doc.hline(MARGIN + 8.0, RIGHT - 8.0, row_top - row_h, 0.25, Ink::BORDER);
-                }
-            }
-            doc.rect(MARGIN, total_bottom, CONTENT_W, total_h, Ink::NAVY);
-            doc.text(doc.t("Totaal", "Total"), 9.5, MARGIN + 8.0, total_bottom + 5.7, Ink::WHITE, true);
-            doc.right(
-                &format::money(invoice.total_cents),
-                12.0,
-                RIGHT - 8.0,
-                total_bottom + 5.5,
-                Ink::WHITE,
-                true,
+        if page_items.is_empty() && items.is_empty() {
+            doc.text(
+                doc.t("Geen prints in deze afrekening.", "No prints in this statement."),
+                9.0,
+                MARGIN,
+                y - 6.0,
+                Ink::MUTED,
+                false,
             );
+            y -= 14.0;
+        }
+
+        for &item_index in page_items {
+            running_number += 1;
+            let item = &items[item_index];
+            y = doc.item_card(running_number, item, y);
+            y = doc.item_table(item, y);
+            y -= 6.5;
+        }
+
+        if page_index + 1 == total_pages {
+            let natural_top = if page_items.is_empty() && !items.is_empty() {
+                y
+            } else {
+                y - 1.0
+            };
+            // Keep the total overview at the foot of the last page. When the
+            // prints reach that point, the overview simply follows them.
+            let anchor_top = 28.0 + doc.tail_reserve(invoice) + Doc::totals_height(invoice);
+            let top = natural_top.min(anchor_top);
+            let total_bottom = doc.total_overview(invoice, items, top);
 
             // Payment details sit directly below the total. Bank details are
             // shown here only, so they are not repeated in the footer.
@@ -1043,6 +1317,7 @@ mod preview_tests {
             project_name: "Enclosure".to_string(),
             printer_model: "Bambu Lab P1S".to_string(),
             filament_summary: "Bambu Lab PLA Basic · Black · 1.75 mm".to_string(),
+            filaments_json: r##"[{"brand":"Bambu Lab","type":"PLA Matte","color":"#FFFFFF","grams":110.0,"price_per_kg_cents":1999,"material_cost_cents":220,"price_set":true},{"brand":"Bambu Lab","type":"PLA Basic","color":"#000000","grams":1.4,"price_per_kg_cents":1999,"material_cost_cents":3,"price_set":true}]"##.to_string(),
             total_grams: grams,
             print_time_seconds: 10260,
             material_cost_cents: cents,

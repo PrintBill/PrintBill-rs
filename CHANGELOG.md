@@ -6,6 +6,25 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-19
+
+### Changed
+
+- **Redesigned PDF statement layout.** The PrintBill header and branding stay
+  the same. Each print is now a card with its preview, name, quantity,
+  printer, print time, weight, filament cost and print total. Below the card
+  is a filament table with brand, material, colour swatch, weight, price per
+  kilogram and cost.
+- The total overview now closes the statement at the bottom of the last page:
+  number of prints, total weight, total print time, printer model, material
+  costs, optional electricity, machine and other costs, and the grand total.
+  Print blocks and the total overview flow to the next page when they do not
+  fit, so details stay readable on A4.
+- The preview at the top of the statement no longer repeats the total; the
+  document number and date stay in the header.
+
+[1.1.1]: https://github.com/PrintBill/PrintBill-rs/releases/tag/v1.1.1
+
 ## [1.1.0] - 2026-12-15
 
 ### Added
