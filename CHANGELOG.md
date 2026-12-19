@@ -6,6 +6,28 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-19
+
+### Changed
+
+- **Larger PDF print cards.** Each print is now a 44 mm card with a 38 mm
+  preview image, a 13.5 pt print name, larger print details and larger cost
+  lines. Print cards are no longer compressed to fit the page.
+- **Filament colour swatches are always shown.** Set colours use their real
+  colour. A missing or invalid colour gets a neutral grey swatch, so every
+  filament row keeps a visible colour square.
+- **TE VERGOEDEN block returns** on normal statements in Dutch ("TE
+  VERGOEDEN") and English ("AMOUNT DUE"), below the total overview, with the
+  document number and description. Professional statements keep their own
+  payment details and do not show this block.
+- Balanced page breaks keep the final print with the total overview.
+
+### Fixed
+
+- Print previews in the PDF are embedded as plain RGB images. RGBA thumbnails
+  no longer produce an invalid soft mask, so previews now show in every PDF
+  viewer and print correctly.
+
 ## [1.1.1] - 2026-12-19
 
 ### Changed
