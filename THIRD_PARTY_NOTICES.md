@@ -19,6 +19,11 @@ dependencies.
 | [printpdf](https://github.com/fschutt/printpdf) | PDF generation | MIT |
 | [sha2](https://github.com/RustCrypto/hashes) | File hashes | MIT OR Apache-2.0 |
 | [hex](https://github.com/KokaKiwi/rust-hex) | Hash text | MIT OR Apache-2.0 |
+| [ureq](https://github.com/algesten/ureq) | HTTPS requests for updates | MIT OR Apache-2.0 |
+| [rustls](https://github.com/rustls/rustls) | TLS for update requests | ISC |
+| [ring](https://github.com/briansmith/ring) | Cryptography for TLS and hashes | Apache-2.0 AND ISC |
+| [rustls-webpki](https://github.com/rustls/webpki) | Certificate checks | ISC |
+| [webpki-roots](https://github.com/rustls/webpki-roots) | Trusted root certificates | CDLA-Permissive-2.0 |
 | [windows-sys](https://github.com/microsoft/windows-rs) | Windows API | MIT OR Apache-2.0 |
 | [winresource](https://github.com/mxre/winres) | Icon and version resource (build only) | MIT |
 | [DejaVu Sans](https://dejavu-fonts.github.io/) | Interface and PDF fonts | DejaVu Fonts License |

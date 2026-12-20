@@ -9,8 +9,15 @@ fn main() {
     res.set("ProductName", "PrintBill");
     res.set("CompanyName", "PrintBill");
     res.set("LegalCopyright", "Copyright (c) 2026 PrintBill");
-    res.set("FileVersion", "1.2.2.0");
-    res.set("ProductVersion", "1.2.2");
+    let version = std::env::var("CARGO_PKG_VERSION").unwrap_or_default();
+    let parts: Vec<&str> = version.split('.').collect();
+    let quad = if parts.len() == 3 {
+        format!("{}.{}.{}.0", parts[0], parts[1], parts[2])
+    } else {
+        version.clone()
+    };
+    res.set("FileVersion", &quad);
+    res.set("ProductVersion", &version);
     res.set("OriginalFilename", "PrintBill.exe");
     let _ = res.compile();
 }

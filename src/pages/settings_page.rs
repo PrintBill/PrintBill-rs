@@ -650,6 +650,96 @@ fn settings_right(app: &mut App, ui: &mut egui::Ui, pal: &theme::Palette, lang: 
             app.confirm = Some(ConfirmAction::ResetDatabase);
         }
     });
+    ui.add_space(12.0);
+
+    theme::card(pal).show(ui, |ui| {
+        theme::constrain_width(ui, inner_w);
+        section_title(
+            ui,
+            pal,
+            lang.pick("Over PrintBill", "About PrintBill"),
+            lang.pick("Versie en updates", "Version and updates"),
+        );
+        ui.add_space(8.0);
+        ui.label(
+            RichText::new(format!(
+                "{} {}",
+                lang.pick("Huidige versie:", "Current version:"),
+                crate::paths::APP_VERSION
+            ))
+            .size(11.5)
+            .color(pal.text),
+        );
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new(lang.pick(
+                "PrintBill controleert bij het opstarten via GitHub Releases of er een nieuwe versie is. Een update wordt alleen gedownload als je daar zelf toestemming voor geeft.",
+                "PrintBill checks GitHub Releases at startup for a new version. An update is only downloaded when you approve it.",
+            ))
+            .size(10.0)
+            .color(pal.muted),
+        );
+        ui.add_space(8.0);
+        let busy = app.updater.checking || app.updater.downloading;
+        let can_update = app.updater.info.is_some() && !busy;
+        let mut check_now = false;
+        let mut download_now = false;
+        ui.horizontal_wrapped(|ui| {
+            let check_label = if app.updater.checking {
+                lang.pick("Controleren...", "Checking...")
+            } else {
+                lang.pick("Controleren op updates", "Check for updates")
+            };
+            let response = ui.add_enabled(
+                !busy,
+                egui::Button::new(RichText::new(check_label).size(12.0).color(pal.text))
+                    .fill(pal.surface)
+                    .rounding(8.0)
+                    .stroke(egui::Stroke::new(1.0, pal.border))
+                    .min_size(Vec2::new(0.0, 27.0)),
+            );
+            if response.clicked() {
+                check_now = true;
+            }
+            if can_update
+                && theme::secondary_small(ui, pal, lang.pick("Nu updaten", "Update now")).clicked()
+            {
+                download_now = true;
+            }
+        });
+        if check_now {
+            app.start_update_check(true);
+        }
+        if download_now {
+            app.start_update_download();
+        }
+        ui.add_space(6.0);
+        let (status, kind) = app.updater.status_line(lang);
+        ui.add(
+            egui::Label::new(
+                RichText::new(status)
+                    .size(10.5)
+                    .color(kind.color(pal)),
+            )
+            .wrap(),
+        );
+        if let Some(outcome) = &app.updater.outcome {
+            if let crate::updater::CheckOutcome::Failed(error) = outcome {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!(
+                            "{} {}",
+                            lang.pick("Details:", "Details:"),
+                            error.detail
+                        ))
+                        .size(9.5)
+                        .color(pal.muted),
+                    )
+                    .wrap(),
+                );
+            }
+        }
+    });
 }
 
 fn section_title(ui: &mut egui::Ui, pal: &theme::Palette, title: &str, subtitle: &str) {

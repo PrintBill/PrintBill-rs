@@ -241,6 +241,14 @@ impl Db {
         Ok(db)
     }
 
+    /// Flush the write-ahead log so a later installer or restart sees every
+    /// committed setting, print and statement.
+    pub fn checkpoint(&self) -> DbResult<()> {
+        self.conn
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+            .map_err(|e| format!("Database opslaan mislukt: {e}"))
+    }
+
     fn initialize(&self) -> DbResult<()> {
         let version: i64 = self
             .conn

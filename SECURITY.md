@@ -4,7 +4,7 @@
 
 | Version | Supported |
 |---|---|
-| 1.1.x | Yes |
+| 1.3.x | Yes |
 | Older versions | No |
 
 ## Report a problem
@@ -27,9 +27,16 @@ problem is fixed, you are named in the release notes unless you ask not to be.
 
 ## What PrintBill does with your data
 
-- All data stays on your computer in `%LOCALAPPDATA%\PrintBill`.
-- PrintBill makes no network connections, has no account and sends no
-  telemetry.
+- All data stays on your computer in `%LOCALAPPDATA%\PrintBill`. PrintBill does
+  not upload prints, settings, statements or other user data.
+- PrintBill makes HTTPS requests to GitHub Releases to check for updates at
+  startup and when you click **Check for updates**. It downloads an installer
+  only after you confirm. GitHub sees normal request details such as your IP
+  address, time and the `PrintBill/<version>` user agent. There is no account,
+  no telemetry and no tracking. See [PRIVACY.md](PRIVACY.md).
+- Downloads are limited to a `PrintBill-Setup-*.exe` asset in this repository.
+  The size, PE header and SHA-256 digest from the GitHub release API are checked
+  before the installer may start.
 - The database is a local SQLite file without encryption. Anyone who can read
   your disk can read it.
 - Print images from the 3MF file are copied to

@@ -17,6 +17,7 @@ use crate::paths::Paths;
 use crate::pdf;
 use crate::settings::AppSettings;
 use crate::theme::{self, Palette};
+use crate::updater::UpdaterState;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
@@ -235,6 +236,7 @@ pub struct App {
     pub last_backup_check: Instant,
     pub busy_message: Option<String>,
     pub first_run: bool,
+    pub updater: UpdaterState,
 }
 
 impl App {
@@ -298,6 +300,7 @@ impl App {
             last_backup_check: Instant::now(),
             busy_message: None,
             first_run,
+            updater: UpdaterState::new(),
         };
         app.reload();
         if app.page == Page::Invoices {
@@ -315,6 +318,7 @@ impl App {
         if std::env::var("PRINTBILL_START_WIZARD").is_ok() {
             app.start_wizard();
         }
+        app.start_update_check(false);
         app
     }
 
@@ -1192,6 +1196,7 @@ impl App {
     }
 
     fn tick(&mut self, ctx: &egui::Context) {
+        self.poll_updater(ctx);
         self.toasts.retain(|toast| toast.at.elapsed() < Duration::from_secs(7));
         if !self.toasts.is_empty() {
             ctx.request_repaint_after(Duration::from_millis(400));
@@ -1434,6 +1439,7 @@ impl eframe::App for App {
 
         self.modals(ctx);
         self.first_run_modal(ctx);
+        self.updater_modal(ctx);
         self.toasts(ctx);
     }
 }

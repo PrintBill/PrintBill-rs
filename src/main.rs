@@ -13,6 +13,7 @@ mod pdf;
 mod settings;
 mod theme;
 mod three_mf;
+mod updater;
 
 use std::sync::Arc;
 

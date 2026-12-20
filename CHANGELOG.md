@@ -6,6 +6,38 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-21
+
+### Added
+
+- **Automatic updater via GitHub Releases.** PrintBill checks the latest
+  published release on a background thread when it starts. The check has a
+  timeout and never blocks the window. When a newer semantic version is
+  available, a dialog shows the current and new version with **Update now**,
+  **Later** and **View release**.
+- **Manual update check** in **Settings → About PrintBill → Check for updates**
+  (Dutch: **Instellingen → Over PrintBill → Controleren op updates**). It shows
+  a clear up-to-date, available, error or retry message.
+- **Verified installer download.** The installer is downloaded over HTTPS to
+  `%TEMP%\PrintBill\Updates\<version>` with a progress bar and cancel button.
+  Size, `MZ` header and the SHA-256 digest from the GitHub release API are
+  checked before installation starts. Release assets outside the PrintBill
+  repository or without a digest are rejected.
+- **Safe installation.** PrintBill flushes the database write-ahead log, starts
+  the downloaded installer and closes. The existing installer keeps user data
+  in `%LOCALAPPDATA%\PrintBill`.
+- **Single version source.** The app version now comes from `Cargo.toml`; the
+  sidebar no longer shows the stale `1.1.0`.
+
+### Documentation
+
+- README, SECURITY and the new PRIVACY.md now describe the GitHub update
+  requests and remove the claim that PrintBill makes no network connections.
+- Removed the incorrect claim that the executable and installer are code signed
+  by SignPath; the current builds are not digitally signed.
+- Added the new TLS dependencies to THIRD_PARTY_NOTICES.md and documented the
+  release tag and asset naming that the updater expects.
+
 ## [1.2.2] - 2026-12-20
 
 ### Changed

@@ -27,7 +27,9 @@ Studio files, works out what each print costs in filament, time and power, and
 writes a clean PDF cost statement. Hand that statement to your school, club,
 employer or customer and get the money back — without a spreadsheet.
 
-Everything stays on your computer. No cloud, no account, no internet connection.
+Everything stays on your computer. No cloud and no account. PrintBill only
+connects to GitHub to check for updates, and only downloads an update when you
+choose to install it.
 
 ## Why PrintBill?
 
@@ -36,7 +38,7 @@ Everything stays on your computer. No cloud, no account, no internet connection.
 - **A statement people understand.** A clean A4 PDF with a line per print, a
   cost breakdown and a total — ready to send or print.
 - **Your data stays yours.** The database, PDFs and images live in your own
-  Windows profile. Nothing is uploaded.
+  Windows profile. Your prints, settings and statements are never uploaded.
 
 ## Screenshots
 
@@ -68,6 +70,14 @@ Everything stays on your computer. No cloud, no account, no internet connection.
   PDF.
 - Statements with unique document numbers and a two-step confirmation.
 - Automatic and manual database backups, restore and integrity check.
+- **Automatic update check.** On startup PrintBill checks GitHub Releases on a
+  background thread. When a newer version exists, a popup offers to download and
+  install it. If GitHub is unreachable, PrintBill keeps working normally.
+- **Manual update check.** Go to **Settings → About PrintBill → Check for
+  updates** (Dutch: **Instellingen → Over PrintBill → Controleren op updates**).
+- **Verified downloads.** The Windows installer is downloaded only after you
+  click **Update now**. Its size and SHA-256 digest come from the GitHub release
+  API and are checked before installation starts.
 - English and Dutch interface. The PDF follows the interface language,
   including the file name.
 - Windows installer and uninstaller, with a choice to keep or delete your data.
@@ -75,7 +85,7 @@ Everything stays on your computer. No cloud, no account, no internet connection.
 ## Install
 
 1. Open the [latest release](https://github.com/PrintBill/PrintBill-rs/releases/latest).
-2. Download `PrintBill-Setup-1.2.2.exe`.
+2. Download `PrintBill-Setup-1.3.0.exe`.
 3. Start the installer. The default program folder is
    `C:\Program Files\PrintBill`.
 4. Finish the installation and start PrintBill.
@@ -83,6 +93,11 @@ Everything stays on your computer. No cloud, no account, no internet connection.
 On the first start, PrintBill asks you to choose **English** or **Nederlands**.
 English is selected by default. You can change the language later in
 **Settings → Appearance**.
+
+PrintBill checks for updates when it starts. To check at any time, open
+**Settings → About PrintBill** and click **Check for updates**. An update is only
+downloaded and installed after you confirm. Your prints, settings and files are
+kept when you update.
 
 The app creates its own data folder in `%LOCALAPPDATA%\PrintBill`. The installer
 starts with a clean, empty database: no sample prints, filaments or projects are
@@ -114,7 +129,7 @@ target\release\printbill.exe
 ```
 
 The executable is `target\release\printbill.exe`. The icon and the version
-information (1.2.2.0) are added by `build.rs`.
+information (1.3.0.0) are added by `build.rs` and come from the Cargo version.
 
 For a separate test folder:
 
@@ -144,13 +159,34 @@ installer\build_installer.bat
 
 It builds the release executable, copies only the program and licence files to
 `dist\PrintBillRust`, and compiles `installer\PrintBill.iss` with Inno Setup 6.
-The result is `dist\PrintBill-Setup-1.2.2.exe`.
+The result is `dist\PrintBill-Setup-1.3.0.exe`.
 
 The build fails if a database file or a `Database` folder is found in the
 staging folder, so test data cannot end up in a public installer.
 
 The program goes to Program Files, the data stays in `%LOCALAPPDATA%\PrintBill`,
-and the uninstaller asks whether to keep or delete your data.
+and the uninstaller asks whether to keep or delete your data. An update over an
+existing installation keeps your data: the installer only clears a data folder
+when it has no installation marker.
+
+## Releasing an update
+
+The updater reads only the latest published release from
+`https://api.github.com/repos/PrintBill/PrintBill-rs/releases/latest`. To make a
+new version available to all users:
+
+1. Raise the version in `Cargo.toml`, `installer/PrintBill.iss` and
+   `installer/build_installer.bat`. Use semantic versions such as `1.3.0`,
+   `1.3.1` or `2.0.0`.
+2. Build the installer. The asset name must be
+   `PrintBill-Setup-<version>.exe`.
+3. Create a published (not draft, not pre-release) GitHub release with a
+   semantic tag such as `v1.3.0` and upload the installer as an asset.
+
+GitHub adds a `sha256:` digest to the uploaded asset. PrintBill reads that digest
+from the release API. A release without a `PrintBill-Setup-*.exe` asset, a valid
+version, a matching asset URL or a SHA-256 digest is rejected with a clear
+error. No updater code change is needed for future releases.
 
 ## Project structure
 
@@ -162,6 +198,7 @@ and the uninstaller asks whether to keep or delete your data.
 - `src/calc.rs` - costs and combined statement totals
 - `src/pdf.rs` - A4 cost statement, previews and the professional layout
 - `src/settings.rs` - settings, mode and company details
+- `src/updater.rs` - GitHub release check, version compare, verified download and update dialogs
 - `src/theme.rs` - light and dark palettes, cards, buttons and navigation
 - `src/pages/` - one file per page and the dialogs
 - `src/app.rs` - state, actions, import loop and shell
@@ -188,13 +225,27 @@ name or a fixed user folder.
 
 ## Privacy and limits
 
-- All data stays on the computer. PrintBill makes no network connections and
-  collects no telemetry.
+- PrintBill stores your prints, filaments, projects, statements, images and
+  settings locally in `%LOCALAPPDATA%\PrintBill`. It does not upload this data.
+- PrintBill connects to GitHub over HTTPS for updates. At startup it requests
+  the latest release from `api.github.com`. GitHub receives the technical
+  details of that HTTPS request, such as your IP address, the time and the
+  `PrintBill/<version>` user agent. PrintBill sends no account, no token and no
+  print data. There is no telemetry, tracking or analytics.
+- An installer is downloaded from `github.com` only when you click **Update
+  now**. PrintBill verifies the installer's size, `MZ` header and SHA-256 digest
+  from the GitHub release API before starting it. The file is stored in
+  `%TEMP%\PrintBill\Updates\<version>`. If GitHub is unreachable, PrintBill
+  works normally without updates.
+- You decide whether to download and install an update. You can also check
+  manually in **Settings → About PrintBill**.
 - The database is a local SQLite file without encryption.
 - The PDF is a cost statement, not an official tax invoice.
-- The installer and the executable are code signed by the SignPath Foundation (free code signing for open source).
+- The installer and the executable are not code signed. Windows SmartScreen can
+  warn you. Check that the file comes from this repository and verify its hash.
 
-Read [SECURITY.md](SECURITY.md) for the security policy.
+Read [PRIVACY.md](PRIVACY.md) for the privacy statement and
+[SECURITY.md](SECURITY.md) for the security policy.
 
 ## Contributing
 
@@ -212,9 +263,10 @@ their own licenses. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 Designed and built by the PrintBill contributors.
 
 - Interface and app: Rust, eframe/egui.
+- Updates and HTTPS: GitHub Releases API, ureq with rustls.
 - Database: SQLite via rusqlite.
 - PDF: printpdf.
 - Fonts: DejaVu Sans.
 - Logo: PrintBill.
 
-Version: **1.2.2**
+Version: **1.3.0**
