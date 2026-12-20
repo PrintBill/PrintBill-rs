@@ -150,6 +150,21 @@ impl Paths {
         Ok(())
     }
 
+    /// Append a short line to Logs/app.log. Logging must never break the app.
+    pub fn log_line(&self, message: &str) {
+        use std::io::Write;
+        let _ = std::fs::create_dir_all(self.logs());
+        let path = self.logs().join("app.log");
+        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(
+                file,
+                "{} {}",
+                chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
+                message
+            );
+        }
+    }
+
     pub fn is_inside(&self, path: &Path) -> bool {
         let base = self.base.canonicalize().unwrap_or_else(|_| self.base.clone());
         let target = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());

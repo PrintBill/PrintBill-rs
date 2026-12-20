@@ -670,6 +670,7 @@ enum WorkerMsg {
     Checked {
         result: Result<Option<ReleaseInfo>, UpdateError>,
         manual: bool,
+        generation: u64,
     },
     DownloadFinished {
         result: Result<DownloadedUpdate, UpdateError>,
@@ -686,6 +687,9 @@ pub struct UpdaterState {
     pub outcome: Option<CheckOutcome>,
     pub modal: UpdateModal,
     pub last_check: Option<Instant>,
+    check_started: Option<Instant>,
+    manual_check_pending: bool,
+    check_generation: u64,
     cancel: Option<Arc<AtomicBool>>,
     tx: Sender<WorkerMsg>,
     rx: Receiver<WorkerMsg>,
@@ -704,6 +708,9 @@ impl UpdaterState {
             outcome: None,
             modal: UpdateModal::None,
             last_check: None,
+            check_started: None,
+            manual_check_pending: false,
+            check_generation: 0,
             cancel: None,
             tx,
             rx,
@@ -798,18 +805,38 @@ enum UiAction {
 
 impl App {
     pub fn start_update_check(&mut self, manual: bool) {
-        if self.updater.checking || self.updater.downloading {
+        if self.updater.downloading {
+            self.paths.log_line("update check: ignored while downloading");
+            return;
+        }
+        if self.updater.checking {
+            // A manual click during the startup check must still give visible
+            // feedback. Remember it so the result opens the right dialog.
+            self.paths.log_line("update check: manual clicked while check is running");
+            if manual {
+                self.updater.manual_check_pending = true;
+                self.updater.modal = UpdateModal::Checking;
+            }
             return;
         }
         self.updater.checking = true;
+        self.updater.check_started = Some(Instant::now());
+        self.updater.manual_check_pending = manual;
         if manual {
             self.updater.modal = UpdateModal::Checking;
         }
+        self.updater.check_generation = self.updater.check_generation.wrapping_add(1);
+        let generation = self.updater.check_generation;
+        self.paths.log_line(if manual {
+            "update check: manual start"
+        } else {
+            "update check: automatic start"
+        });
         let tx = self.updater.tx.clone();
         let installed = current_version();
         std::thread::spawn(move || {
             let result = check_latest(&installed);
-            let _ = tx.send(WorkerMsg::Checked { result, manual });
+            let _ = tx.send(WorkerMsg::Checked { result, manual, generation });
         });
     }
 
@@ -820,6 +847,7 @@ impl App {
         }
         self.updater.downloading = true;
         self.updater.downloaded = None;
+        self.paths.log_line(&format!("update download: start {}", info.version));
         self.updater.total_bytes = info.asset.size;
         self.updater.bytes_downloaded.store(0, AtomicOrdering::Relaxed);
         let cancel = Arc::new(AtomicBool::new(false));
@@ -861,18 +889,22 @@ impl App {
             downloaded.info.asset.size,
             &downloaded.info.asset.sha256,
         ) {
+            self.paths.log_line(&format!("update install: verification failed: {}", error.detail));
             self.updater.modal = UpdateModal::InstallError(error);
             return;
         }
         if let Err(error) = self.db.checkpoint() {
+            self.paths.log_line(&format!("update install: database checkpoint failed: {error}"));
             self.updater.modal = UpdateModal::InstallError(UpdateError::new(Install, error));
             return;
         }
         match launch_installer(&downloaded.path) {
             Ok(()) => {
+                self.paths.log_line(&format!("update install: started {}", downloaded.info.version));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
             Err(error) => {
+                self.paths.log_line(&format!("update install: launch failed: {}", error.detail));
                 self.updater.modal = UpdateModal::InstallError(error);
             }
         }
@@ -882,22 +914,32 @@ impl App {
         let mut changed = false;
         loop {
             match self.updater.rx.try_recv() {
-                Ok(WorkerMsg::Checked { result, manual }) => {
+                Ok(WorkerMsg::Checked { result, manual, generation }) => {
+                    if generation != self.updater.check_generation {
+                        self.paths.log_line("update check: ignored stale result");
+                        continue;
+                    }
                     changed = true;
                     self.updater.checking = false;
+                    self.updater.check_started = None;
+                    let manual = manual || self.updater.manual_check_pending;
+                    self.updater.manual_check_pending = false;
                     self.updater.last_check = Some(Instant::now());
                     match result {
                         Ok(Some(info)) => {
+                            self.paths.log_line(&format!("update check: available {}", info.version));
                             self.updater.info = Some(info);
                             self.updater.outcome = self.updater.info.clone().map(CheckOutcome::Available);
                             self.updater.modal = UpdateModal::Available;
                         }
                         Ok(None) => {
+                            self.paths.log_line("update check: up-to-date");
                             self.updater.info = None;
                             self.updater.outcome = Some(CheckOutcome::UpToDate);
                             self.updater.modal = if manual { UpdateModal::UpToDate } else { UpdateModal::None };
                         }
                         Err(error) => {
+                            self.paths.log_line(&format!("update check: failed: {}", error.detail));
                             let show = manual || matches!(self.updater.modal, UpdateModal::Checking);
                             self.updater.outcome = Some(CheckOutcome::Failed(error.clone()));
                             self.updater.modal = if show {
@@ -914,6 +956,7 @@ impl App {
                     self.updater.cancel = None;
                     match result {
                         Ok(downloaded) => {
+                            self.paths.log_line(&format!("update download: finished {}", downloaded.info.version));
                             self.updater.bytes_downloaded.store(
                                 downloaded.info.asset.size,
                                 AtomicOrdering::Relaxed,
@@ -924,19 +967,60 @@ impl App {
                             self.updater.modal = UpdateModal::Downloaded;
                         }
                         Err(error) if error.kind == Cancelled => {
+                            self.paths.log_line("update download: cancelled");
                             self.updater.bytes_downloaded.store(0, AtomicOrdering::Relaxed);
                             self.updater.outcome = Some(CheckOutcome::Cancelled);
                             self.updater.modal = UpdateModal::None;
                         }
                         Err(error) => {
+                            self.paths.log_line(&format!("update download: failed: {}", error.detail));
                             self.updater.bytes_downloaded.store(0, AtomicOrdering::Relaxed);
                             self.updater.modal = UpdateModal::DownloadError(error);
                         }
                     }
                 }
                 Err(mpsc::TryRecvError::Empty) => break,
-                Err(mpsc::TryRecvError::Disconnected) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    // If a worker stopped without a result, never leave the
+                    // buttons disabled forever.
+                    if self.updater.checking || self.updater.downloading {
+                        changed = true;
+                        let was_checking = self.updater.checking;
+                        self.updater.checking = false;
+                        self.updater.downloading = false;
+                        self.updater.check_started = None;
+                        self.updater.manual_check_pending = false;
+                        self.paths.log_line("update worker: channel closed without result");
+                        let error = UpdateError::new(Network, "Worker gestopt zonder resultaat.");
+                        self.updater.outcome = Some(CheckOutcome::Failed(error.clone()));
+                        self.updater.modal = if was_checking {
+                            UpdateModal::CheckError(error)
+                        } else {
+                            UpdateModal::DownloadError(error)
+                        };
+                    }
+                    break;
+                }
             }
+        }
+        // Watchdog: a stuck network check must release the UI controls.
+        if self.updater.checking
+            && self
+                .updater
+                .check_started
+                .is_some_and(|started| started.elapsed() > Duration::from_secs(25))
+        {
+            changed = true;
+            self.updater.checking = false;
+            self.updater.check_started = None;
+            self.updater.check_generation = self.updater.check_generation.wrapping_add(1);
+            let manual = self.updater.manual_check_pending
+                || matches!(self.updater.modal, UpdateModal::Checking);
+            self.updater.manual_check_pending = false;
+            let error = UpdateError::new(Network, "Time-out na 25 seconden.");
+            self.paths.log_line("update check: timeout watchdog");
+            self.updater.outcome = Some(CheckOutcome::Failed(error.clone()));
+            self.updater.modal = if manual { UpdateModal::CheckError(error) } else { UpdateModal::None };
         }
         if changed || self.updater.checking || self.updater.downloading {
             ctx.request_repaint_after(Duration::from_millis(100));
@@ -944,7 +1028,15 @@ impl App {
     }
 
     pub fn updater_modal(&mut self, ctx: &egui::Context) {
-        if self.first_run {
+        if self.first_run
+            || self.confirm.is_some()
+            || self.editor.is_some()
+            || self.filament_editor.is_some()
+            || self.filament_prompt.is_some()
+            || self.project_editor.is_some()
+            || self.invoice_edit.is_some()
+            || self.wizard.is_some()
+        {
             return;
         }
         let modal = self.updater.modal.clone();

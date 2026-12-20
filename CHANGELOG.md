@@ -6,6 +6,31 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-21
+
+### Changed
+
+- **Settings split into categories.** The settings page now has tabs for
+  General, Printer, Filament, PDF / Statements and About PrintBill. All
+  existing settings are still available and both interface languages are
+  supported.
+- **Update Center redesigned** inside Settings → About PrintBill. The current
+  version, green up-to-date state, orange update-available state, checking
+  spinner, error state, release information, progress bar and download/install
+  actions now fit in one clear card.
+
+### Fixed
+
+- **Settings buttons no longer silently stop responding.** The modal backdrop
+  now blocks clicks to the page behind it, so Reset database and Check for
+  updates cannot open a hidden second dialog behind an open dialog. A manual
+  update check during the startup check now shows its status and opens the
+  result dialog.
+- Added an update-check watchdog and recovery when a worker stops without a
+  result, so the update button cannot stay disabled.
+- Added `Logs/app.log` entries for reset, update check, download and install
+  actions and errors.
+
 ## [1.3.0] - 2026-12-21
 
 ### Added

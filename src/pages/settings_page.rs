@@ -1,14 +1,16 @@
-//! Settings in clear groups: identity, rates, folders, backups, appearance.
-//! The two columns reflow to one column on a narrow window and every card
-//! keeps its content exactly as wide as the card allows.
+//! Categorised settings: General, Printer, Filament, PDF/statements and
+//! About PrintBill with the existing Update Center.
 
 use eframe::egui;
-use egui::{RichText, Sense, Vec2};
+use egui::{Color32, RichText, Sense, Vec2};
 
-use crate::app::{page_header, App, ConfirmAction, ToastKind};
+use crate::app::{page_header, App, ConfirmAction, Page, ToastKind};
 use crate::format;
 use crate::i18n::Lang;
 use crate::theme;
+use crate::updater::CheckOutcome;
+
+const CATEGORIES: usize = 5;
 
 impl App {
     pub fn page_settings(&mut self, ui: &mut egui::Ui) {
@@ -19,8 +21,8 @@ impl App {
             &pal,
             self.lang.pick("Instellingen", "Settings"),
             self.lang.pick(
-                "Deze waarden gelden voor nieuwe berekeningen en afrekeningen",
-                "These values apply to new calculations and statements",
+                "Kies een categorie en pas alleen de instellingen aan die je nodig hebt",
+                "Choose a category and change only the settings you need",
             ),
             |ui| {
                 if theme::primary(ui, &pal, self.lang.pick("Opslaan", "Save")).clicked() {
@@ -40,105 +42,89 @@ impl App {
             ui.add_space(12.0);
         }
 
-        let full_width = ui.available_width();
-        let mode_inner = theme::card_content_width(full_width);
-        theme::card(&pal).show(ui, |ui| {
-            theme::constrain_width(ui, mode_inner);
-            section_title(
+        if self.settings_category >= CATEGORIES {
+            self.settings_category = 0;
+        }
+        let mut selected = self.settings_category;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+            for (index, (nl, en)) in [
+                ("Algemeen", "General"),
+                ("Printer", "Printer"),
+                ("Filament", "Filament"),
+                ("PDF / Facturen", "PDF / Statements"),
+                ("Over PrintBill", "About PrintBill"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let active = selected == index;
+                let label = self.lang.pick(nl, en);
+                let text = if active {
+                    RichText::new(label).size(12.0).family(theme::bold()).color(Color32::WHITE)
+                } else {
+                    RichText::new(label).size(12.0).color(pal.text)
+                };
+                let button = egui::Button::new(text)
+                    .fill(if active { pal.accent } else { pal.surface })
+                    .rounding(999.0)
+                    .stroke(egui::Stroke::new(1.0, if active { pal.accent } else { pal.border }))
+                    .min_size(Vec2::new(0.0, 30.0));
+                if ui.add(button).clicked() {
+                    selected = index;
+                }
+            }
+        });
+        if selected != self.settings_category {
+            self.settings_category = selected;
+        }
+        ui.add_space(14.0);
+
+        let outer_width = ui.available_width();
+        let content_w = outer_width.min(1040.0);
+        let inner_w = theme::card_content_width(content_w);
+        egui::ScrollArea::vertical()
+            .id_salt("settings_category_scroll")
+            .max_height((ui.available_height() - 12.0).max(180.0))
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                ui.allocate_ui_with_layout(
+                    Vec2::new(content_w, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        theme::constrain_width(ui, content_w);
+                        match self.settings_category {
+                            0 => settings_general(self, ui, &pal, self.lang, inner_w),
+                            1 => settings_printer(self, ui, &pal, self.lang, inner_w),
+                            2 => settings_filament(self, ui, &pal, self.lang, inner_w),
+                            3 => settings_pdf(self, ui, &pal, self.lang, inner_w),
+                            _ => settings_about(self, ui, &pal, self.lang, inner_w, &mut save),
+                        }
+                    },
+                );
+            });
+
+        if self.settings_category != 4 {
+            ui.add_space(12.0);
+            if theme::primary(
                 ui,
                 &pal,
-                self.lang.pick("Modus", "Mode"),
-                self.lang.pick(
-                    "Bepaalt welke gegevens op de PDF staan",
-                    "Decides which details appear on the PDF",
-                ),
-            );
-            ui.add_space(8.0);
-            ui.horizontal_wrapped(|ui| {
-                if theme::chip(
-                    ui,
-                    &pal,
-                    self.lang.pick("Zakelijk", "Professional"),
-                    self.settings_draft.is_professional(),
-                )
-                .clicked()
-                {
-                    self.settings_draft.app_mode = "professional".to_string();
-                }
-                if theme::chip(
-                    ui,
-                    &pal,
-                    self.lang.pick("Persoonlijk", "Personal"),
-                    !self.settings_draft.is_professional(),
-                )
-                .clicked()
-                {
-                    self.settings_draft.app_mode = "personal".to_string();
-                }
-            });
-            ui.add_space(6.0);
+                self.lang.pick("Instellingen opslaan", "Save settings"),
+            )
+            .clicked()
+            {
+                save = true;
+            }
+            ui.add_space(4.0);
             ui.label(
-                RichText::new(if self.settings_draft.is_professional() {
-                    self.lang.pick(
-                        "Met bedrijfsgegevens, btw, IBAN en een blok met de klant op de PDF.",
-                        "With company details, VAT, IBAN and a customer block on the PDF.",
-                    )
-                } else {
-                    self.lang.pick(
-                        "Zelfde PDF-opmaak, maar zonder bedrijfsgegevens en zonder blok met de klant.",
-                        "Same PDF layout, but without company details and without a customer block.",
-                    )
-                })
+                RichText::new(self.lang.pick(
+                    "Na opslaan worden open prints opnieuw berekend met de nieuwe tarieven.",
+                    "After saving, open prints are recalculated with the new rates.",
+                ))
                 .size(10.5)
                 .color(pal.muted),
             );
-        });
-        ui.add_space(12.0);
-
-        let gap = 16.0;
-        let two_columns = full_width >= 900.0;
-        if two_columns {
-            let column_w = ((full_width - gap) / 2.0).floor();
-            let inner_w = theme::card_content_width(column_w);
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = gap;
-                ui.allocate_ui_with_layout(
-                    Vec2::new(column_w, 0.0),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        theme::constrain_width(ui, column_w);
-                        settings_left(self, ui, &pal, self.lang, inner_w);
-                    },
-                );
-                ui.allocate_ui_with_layout(
-                    Vec2::new(column_w, 0.0),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        theme::constrain_width(ui, column_w);
-                        settings_right(self, ui, &pal, self.lang, inner_w);
-                    },
-                );
-            });
-        } else {
-            let inner_w = theme::card_content_width(full_width);
-            settings_left(self, ui, &pal, self.lang, inner_w);
-            ui.add_space(12.0);
-            settings_right(self, ui, &pal, self.lang, inner_w);
         }
-
-        ui.add_space(16.0);
-        if theme::primary(ui, &pal, self.lang.pick("Instellingen opslaan", "Save settings")).clicked() {
-            save = true;
-        }
-        ui.add_space(4.0);
-        ui.label(
-            RichText::new(self.lang.pick(
-                "Na opslaan worden open prints opnieuw berekend met de nieuwe tarieven.",
-                "After saving, open prints are recalculated with the new rates.",
-            ))
-            .size(10.5)
-            .color(pal.muted),
-        );
 
         if save {
             self.save_settings();
@@ -146,299 +132,14 @@ impl App {
     }
 }
 
-fn settings_left(app: &mut App, ui: &mut egui::Ui, pal: &theme::Palette, lang: Lang, inner_w: f32) {
+fn settings_general(app: &mut App, ui: &mut egui::Ui, pal: &theme::Palette, lang: Lang, inner_w: f32) {
+    // Folders and import
     theme::card(pal).show(ui, |ui| {
         theme::constrain_width(ui, inner_w);
         section_title(
             ui,
             pal,
-            if app.settings_draft.is_professional() {
-                lang.pick("Bedrijfsgegevens", "Business details")
-            } else {
-                lang.pick("Jouw gegevens", "Your details")
-            },
-            if app.settings_draft.is_professional() {
-                lang.pick("Staan bovenaan elke afrekening", "Shown at the top of every statement")
-            } else {
-                lang.pick("Blijven buiten de PDF in persoonlijke modus", "Kept off the PDF in personal mode")
-            },
-        );
-        ui.add_space(8.0);
-        if app.settings_draft.is_professional() {
-            theme::text_field(ui, lang.pick("Bedrijfsnaam", "Company name"), &mut app.settings_draft.company_name, pal, "");
-            ui.add_space(6.0);
-            theme::text_field(ui, lang.pick("Adres", "Address"), &mut app.settings_draft.company_address, pal, "");
-            ui.add_space(6.0);
-            theme::field_row(
-                ui,
-                pal,
-                &mut [
-                    (lang.pick("Postcode", "Postal code"), &mut app.settings_draft.company_postal_code, "", 1.0),
-                    (lang.pick("Plaats", "City"), &mut app.settings_draft.company_city, "", 2.0),
-                ],
-            );
-            ui.add_space(6.0);
-            theme::text_field(ui, lang.pick("Land", "Country"), &mut app.settings_draft.company_country, pal, "");
-            ui.add_space(6.0);
-            theme::field_row(
-                ui,
-                pal,
-                &mut [
-                    (lang.pick("Telefoon", "Phone"), &mut app.settings_draft.company_phone, "", 1.0),
-                    (lang.pick("E-mail", "Email"), &mut app.settings_draft.company_email, "", 1.4),
-                ],
-            );
-            ui.add_space(6.0);
-            theme::text_field(ui, lang.pick("Website", "Website"), &mut app.settings_draft.company_website, pal, "");
-            ui.add_space(6.0);
-            theme::field_row(
-                ui,
-                pal,
-                &mut [
-                    (lang.pick("Btw- of KvK-nummer", "VAT or company number"), &mut app.settings_draft.company_vat, "", 1.0),
-                    (lang.pick("IBAN", "IBAN"), &mut app.settings_draft.company_iban, "", 1.3),
-                ],
-            );
-            ui.add_space(6.0);
-            theme::text_field(ui, lang.pick("BIC", "BIC"), &mut app.settings_draft.company_bic, pal, "");
-            ui.add_space(6.0);
-            theme::text_field(
-                ui,
-                lang.pick("Voettekst op de PDF", "Footer text on the PDF"),
-                &mut app.settings_draft.company_footer,
-                pal,
-                lang.pick("Bijvoorbeeld: betaling binnen 14 dagen", "For example: payment within 14 days"),
-            );
-            ui.add_space(10.0);
-            theme::divider(ui, pal);
-            ui.add_space(8.0);
-            section_title(
-                ui,
-                pal,
-                lang.pick("Klantgegevens", "Customer details"),
-                lang.pick("Standaard klant voor nieuwe afrekeningen", "Default customer for new statements"),
-            );
-            ui.add_space(6.0);
-            super::modals::customer_form_fields(
-                ui,
-                pal,
-                lang,
-                &mut app.settings_draft.customer_type,
-                &mut app.settings_draft.customer_company_name,
-                &mut app.settings_draft.customer_first_name,
-                &mut app.settings_draft.customer_last_name,
-                &mut app.settings_draft.customer_address,
-                &mut app.settings_draft.customer_postal_code,
-                &mut app.settings_draft.customer_city,
-                &mut app.settings_draft.customer_country,
-            );
-            ui.add_space(6.0);
-        } else {
-            ui.add_space(10.0);
-            theme::divider(ui, pal);
-            ui.add_space(8.0);
-            section_title(
-                ui,
-                pal,
-                lang.pick("Contactpersoon", "Contact person"),
-                lang.pick("Standaard klantgegevens voor nieuwe afrekeningen", "Default customer details for new statements"),
-            );
-            ui.add_space(6.0);
-            theme::text_field(
-                ui,
-                lang.pick("Naam", "Name"),
-                &mut app.settings_draft.user_name,
-                pal,
-                lang.pick("Voor- en achternaam", "First and last name"),
-            );
-            ui.add_space(6.0);
-            theme::text_field(ui, lang.pick("School of klant", "School or customer"), &mut app.settings_draft.school, pal, "");
-            ui.add_space(6.0);
-            theme::text_field(ui, lang.pick("Klas of afdeling", "Class or department"), &mut app.settings_draft.class_name, pal, "");
-            ui.add_space(6.0);
-        }
-        theme::multiline_field(ui, lang.pick("Standaard toelichting", "Default note"), &mut app.settings_draft.invoice_note, pal, 3);
-    });
-    ui.add_space(12.0);
-
-    theme::card(pal).show(ui, |ui| {
-        theme::constrain_width(ui, inner_w);
-        section_title(
-            ui,
-            pal,
-            lang.pick("Document en printer", "Document and printer"),
-            lang.pick("Nummering en standaardwaarden", "Numbering and defaults"),
-        );
-        ui.add_space(8.0);
-        ui.horizontal_top(|ui| {
-            ui.vertical(|ui| {
-                theme::small_label(ui, lang.pick("Documentprefix", "Document prefix"), pal);
-                ui.add(
-                    egui::TextEdit::singleline(&mut app.settings_draft.document_prefix)
-                        .desired_width(90.0)
-                        .char_limit(6)
-                        .margin(Vec2::new(8.0, 7.0)),
-                );
-            });
-            ui.add_space(14.0);
-            ui.vertical(|ui| {
-                theme::small_label(ui, lang.pick("Volgend nummer", "Next number"), pal);
-                ui.label(
-                    RichText::new(format!(
-                        "{}-{}-001",
-                        format::normalize_prefix(&app.settings_draft.document_prefix),
-                        chrono::Local::now().format("%Y")
-                    ))
-                    .size(12.5)
-                    .color(pal.muted),
-                );
-            });
-        });
-        ui.add_space(6.0);
-        theme::text_field(
-            ui,
-            lang.pick("Standaard printermodel", "Default printer model"),
-            &mut app.settings_draft.default_printer_model,
-            pal,
-            "Bambu Lab P1S",
-        );
-    });
-    ui.add_space(12.0);
-
-    theme::card(pal).show(ui, |ui| {
-        theme::constrain_width(ui, inner_w);
-        section_title(
-            ui,
-            pal,
-            lang.pick("Kosten en tarieven", "Costs and rates"),
-            lang.pick("Alleen aangevinkte posten tellen mee in het totaal", "Only checked items count in the total"),
-        );
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(lang.pick("Stroomprijs", "Electricity price"))
-                    .size(11.5)
-                    .color(pal.text),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let mut euros = app.settings_draft.electricity_price_cents_per_kwh as f64 / 100.0;
-                if ui
-                    .add(
-                        egui::DragValue::new(&mut euros)
-                            .speed(0.01)
-                            .range(0.0..=100.0)
-                            .suffix(" \u{20ac}/kWh")
-                            .fixed_decimals(2),
-                    )
-                    .changed()
-                {
-                    app.settings_draft.electricity_price_cents_per_kwh = (euros * 100.0).round() as i64;
-                }
-            });
-        });
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(lang.pick("Printervermogen", "Printer power"))
-                    .size(11.5)
-                    .color(pal.text),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add(
-                    egui::DragValue::new(&mut app.settings_draft.printer_power_watts)
-                        .speed(5.0)
-                        .range(0..=5000)
-                        .suffix(" W"),
-                );
-            });
-        });
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(lang.pick("Machine-uurprijs", "Machine rate"))
-                    .size(11.5)
-                    .color(pal.text),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let mut euros = app.settings_draft.machine_rate_cents_per_hour as f64 / 100.0;
-                if ui
-                    .add(
-                        egui::DragValue::new(&mut euros)
-                            .speed(0.05)
-                            .range(0.0..=200.0)
-                            .suffix(" \u{20ac}/u")
-                            .fixed_decimals(2),
-                    )
-                    .changed()
-                {
-                    app.settings_draft.machine_rate_cents_per_hour = (euros * 100.0).round() as i64;
-                }
-            });
-        });
-        ui.add_space(8.0);
-        toggle_row(
-            ui,
-            pal,
-            lang.pick("Elektriciteit meerekenen", "Include electricity"),
-            lang.pick("Verbruik op basis van printtijd en vermogen", "Use print time and power"),
-            &mut app.settings_draft.include_electricity,
-        );
-        toggle_row(
-            ui,
-            pal,
-            lang.pick("Machinekosten meerekenen", "Include machine costs"),
-            lang.pick("Printtijd maal het uurloon", "Print time times the hourly rate"),
-            &mut app.settings_draft.include_machine,
-        );
-        toggle_row(
-            ui,
-            pal,
-            lang.pick("Overige kosten meerekenen", "Include other costs"),
-            lang.pick("Vast bedrag per print", "Fixed amount per print"),
-            &mut app.settings_draft.include_extra,
-        );
-        ui.add_space(8.0);
-        let sample = crate::calc::calculate(
-            &[(100.0, 2000)],
-            7200,
-            &app.settings_draft.cost_settings(),
-        );
-        egui::Frame::none()
-            .fill(pal.surface_alt)
-            .rounding(10.0)
-            .inner_margin(egui::Margin::symmetric(12.0, 10.0))
-            .show(ui, |ui| {
-                theme::constrain_width(ui, (inner_w - 24.0).max(120.0));
-                theme::small_label(ui, lang.pick("Voorbeeld", "Example"), pal);
-                ui.label(
-                    RichText::new(lang.pick(
-                        "100 g PLA van 20,00 euro per kg, 2 uur printen",
-                        "100 g PLA at 20.00 euro per kg, 2 hours of printing",
-                    ))
-                    .size(10.5)
-                    .color(pal.muted),
-                );
-                ui.label(
-                    RichText::new(format!(
-                        "{} {}  \u{00b7}  {} {}",
-                        lang.pick("Totaal", "Total"),
-                        format::money(sample.total_cents),
-                        lang.pick("waarvan stroom", "of which power"),
-                        format::money(sample.energy_cents)
-                    ))
-                    .size(11.0)
-                    .family(theme::bold())
-                    .color(pal.text),
-                );
-            });
-    });
-}
-
-fn settings_right(app: &mut App, ui: &mut egui::Ui, pal: &theme::Palette, lang: Lang, inner_w: f32) {
-    theme::card(pal).show(ui, |ui| {
-        theme::constrain_width(ui, inner_w);
-        section_title(
-            ui,
-            pal,
-            lang.pick("Mappen", "Folders"),
+            lang.pick("Mappen en import", "Folders and import"),
             lang.pick("Waar bestanden binnenkomen en worden bewaard", "Where files arrive and are stored"),
         );
         ui.add_space(8.0);
@@ -456,6 +157,7 @@ fn settings_right(app: &mut App, ui: &mut egui::Ui, pal: &theme::Palette, lang: 
     });
     ui.add_space(12.0);
 
+    // Backup
     theme::card(pal).show(ui, |ui| {
         theme::constrain_width(ui, inner_w);
         section_title(
@@ -481,7 +183,11 @@ fn settings_right(app: &mut App, ui: &mut egui::Ui, pal: &theme::Palette, lang: 
         ui.horizontal(|ui| {
             ui.label(RichText::new(lang.pick("Bewaar laatste", "Keep last")).size(11.5).color(pal.text));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add(egui::DragValue::new(&mut app.settings_draft.backup_retention).range(1..=200).suffix(lang.pick(" stuks", " files")));
+                ui.add(
+                    egui::DragValue::new(&mut app.settings_draft.backup_retention)
+                        .range(1..=200)
+                        .suffix(lang.pick(" stuks", " files")),
+                );
             });
         });
         ui.add_space(6.0);
@@ -491,6 +197,7 @@ fn settings_right(app: &mut App, ui: &mut egui::Ui, pal: &theme::Palette, lang: 
     });
     ui.add_space(12.0);
 
+    // Appearance
     theme::card(pal).show(ui, |ui| {
         theme::constrain_width(ui, inner_w);
         section_title(
@@ -542,11 +249,7 @@ fn settings_right(app: &mut App, ui: &mut egui::Ui, pal: &theme::Palette, lang: 
                 let (rect, response) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
                 ui.painter().circle_filled(rect.center(), 12.0, color);
                 if app.settings_draft.ui_accent.eq_ignore_ascii_case(hex) {
-                    ui.painter().circle_stroke(
-                        rect.center(),
-                        14.5,
-                        egui::Stroke::new(2.0, pal.text),
-                    );
+                    ui.painter().circle_stroke(rect.center(), 14.5, egui::Stroke::new(2.0, pal.text));
                 }
                 if response.clicked() {
                     app.settings_draft.ui_accent = hex.to_string();
@@ -557,6 +260,7 @@ fn settings_right(app: &mut App, ui: &mut egui::Ui, pal: &theme::Palette, lang: 
     });
     ui.add_space(12.0);
 
+    // Maintenance and reset
     theme::card(pal).show(ui, |ui| {
         theme::constrain_width(ui, inner_w);
         section_title(
@@ -646,9 +350,31 @@ fn settings_right(app: &mut App, ui: &mut egui::Ui, pal: &theme::Palette, lang: 
         );
         ui.add_space(6.0);
         if theme::danger(ui, pal, lang.pick("Reset database", "Reset database")).clicked() {
+            app.paths.log_line("reset database: confirm dialog opened");
             app.settings_message = None;
             app.confirm = Some(ConfirmAction::ResetDatabase);
+            ui.ctx().request_repaint();
         }
+    });
+}
+
+fn settings_printer(app: &mut App, ui: &mut egui::Ui, pal: &theme::Palette, lang: Lang, inner_w: f32) {
+    theme::card(pal).show(ui, |ui| {
+        theme::constrain_width(ui, inner_w);
+        section_title(
+            ui,
+            pal,
+            lang.pick("Printer", "Printer"),
+            lang.pick("Standaardwaarde voor nieuwe prints", "Default value for new prints"),
+        );
+        ui.add_space(8.0);
+        theme::text_field(
+            ui,
+            lang.pick("Standaard printermodel", "Default printer model"),
+            &mut app.settings_draft.default_printer_model,
+            pal,
+            "Bambu Lab P1S",
+        );
     });
     ui.add_space(12.0);
 
@@ -657,89 +383,710 @@ fn settings_right(app: &mut App, ui: &mut egui::Ui, pal: &theme::Palette, lang: 
         section_title(
             ui,
             pal,
-            lang.pick("Over PrintBill", "About PrintBill"),
-            lang.pick("Versie en updates", "Version and updates"),
+            lang.pick("Kosten en tarieven", "Costs and rates"),
+            lang.pick("Alleen aangevinkte posten tellen mee in het totaal", "Only checked items count in the total"),
         );
         ui.add_space(8.0);
-        ui.label(
-            RichText::new(format!(
-                "{} {}",
-                lang.pick("Huidige versie:", "Current version:"),
-                crate::paths::APP_VERSION
-            ))
-            .size(11.5)
-            .color(pal.text),
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(lang.pick("Stroomprijs", "Electricity price")).size(11.5).color(pal.text));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let mut euros = app.settings_draft.electricity_price_cents_per_kwh as f64 / 100.0;
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut euros)
+                            .speed(0.01)
+                            .range(0.0..=100.0)
+                            .suffix(" \u{20ac}/kWh")
+                            .fixed_decimals(2),
+                    )
+                    .changed()
+                {
+                    app.settings_draft.electricity_price_cents_per_kwh = (euros * 100.0).round() as i64;
+                }
+            });
+        });
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(lang.pick("Printervermogen", "Printer power")).size(11.5).color(pal.text));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut app.settings_draft.printer_power_watts)
+                        .speed(5.0)
+                        .range(0..=5000)
+                        .suffix(" W"),
+                );
+            });
+        });
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(lang.pick("Machine-uurprijs", "Machine rate")).size(11.5).color(pal.text));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let mut euros = app.settings_draft.machine_rate_cents_per_hour as f64 / 100.0;
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut euros)
+                            .speed(0.05)
+                            .range(0.0..=200.0)
+                            .suffix(" \u{20ac}/u")
+                            .fixed_decimals(2),
+                    )
+                    .changed()
+                {
+                    app.settings_draft.machine_rate_cents_per_hour = (euros * 100.0).round() as i64;
+                }
+            });
+        });
+        ui.add_space(8.0);
+        toggle_row(
+            ui,
+            pal,
+            lang.pick("Elektriciteit meerekenen", "Include electricity"),
+            lang.pick("Verbruik op basis van printtijd en vermogen", "Use print time and power"),
+            &mut app.settings_draft.include_electricity,
         );
-        ui.add_space(6.0);
+        toggle_row(
+            ui,
+            pal,
+            lang.pick("Machinekosten meerekenen", "Include machine costs"),
+            lang.pick("Printtijd maal het uurloon", "Print time times the hourly rate"),
+            &mut app.settings_draft.include_machine,
+        );
+        toggle_row(
+            ui,
+            pal,
+            lang.pick("Overige kosten meerekenen", "Include other costs"),
+            lang.pick("Vast bedrag per print", "Fixed amount per print"),
+            &mut app.settings_draft.include_extra,
+        );
+        if app.settings_draft.include_extra {
+            ui.add_space(4.0);
+            theme::text_field(
+                ui,
+                lang.pick("Omschrijving overige kosten", "Other costs description"),
+                &mut app.settings_draft.extra_cost_description,
+                pal,
+                lang.pick("Overige kosten", "Other costs"),
+            );
+        }
+        ui.add_space(8.0);
+        let sample = crate::calc::calculate(
+            &[(100.0, 2000)],
+            7200,
+            &app.settings_draft.cost_settings(),
+        );
+        egui::Frame::none()
+            .fill(pal.surface_alt)
+            .rounding(10.0)
+            .inner_margin(egui::Margin::symmetric(12.0, 10.0))
+            .show(ui, |ui| {
+                theme::constrain_width(ui, (inner_w - 24.0).max(120.0));
+                theme::small_label(ui, lang.pick("Voorbeeld", "Example"), pal);
+                ui.label(
+                    RichText::new(lang.pick(
+                        "100 g PLA van 20,00 euro per kg, 2 uur printen",
+                        "100 g PLA at 20.00 euro per kg, 2 hours of printing",
+                    ))
+                    .size(10.5)
+                    .color(pal.muted),
+                );
+                ui.label(
+                    RichText::new(format!(
+                        "{} {}  \u{00b7}  {} {}",
+                        lang.pick("Totaal", "Total"),
+                        format::money(sample.total_cents),
+                        lang.pick("waarvan stroom", "of which power"),
+                        format::money(sample.energy_cents)
+                    ))
+                    .size(11.0)
+                    .family(theme::bold())
+                    .color(pal.text),
+                );
+            });
+    });
+}
+
+fn settings_filament(app: &mut App, ui: &mut egui::Ui, pal: &theme::Palette, lang: Lang, inner_w: f32) {
+    let mut open_filaments = false;
+    theme::card(pal).show(ui, |ui| {
+        theme::constrain_width(ui, inner_w);
+        section_title(
+            ui,
+            pal,
+            lang.pick("Filamenten", "Filaments"),
+            lang.pick("Prijs per kilogram, kleur en voorraad", "Price per kilogram, colour and stock"),
+        );
+        ui.add_space(8.0);
         ui.label(
             RichText::new(lang.pick(
-                "PrintBill controleert bij het opstarten via GitHub Releases of er een nieuwe versie is. Een update wordt alleen gedownload als je daar zelf toestemming voor geeft.",
-                "PrintBill checks GitHub Releases at startup for a new version. An update is only downloaded when you approve it.",
+                "Filamentprofielen hebben geen aparte standaardwaarden op deze pagina. Je beheert prijzen, kleuren, rollen en voorraad op de pagina Filamenten. Nieuwe prints gebruiken het profiel dat bij kleur en filament-ID hoort.",
+                "Filament profiles have no separate defaults on this page. Manage prices, colours, rolls and stock on the Filaments page. New prints use the profile that matches the colour and filament ID.",
             ))
-            .size(10.0)
-            .color(pal.muted),
+            .size(11.0)
+            .color(pal.text),
+        );
+        ui.add_space(10.0);
+        if theme::primary(ui, pal, lang.pick("Open filamenten", "Open filaments")).clicked() {
+            open_filaments = true;
+        }
+    });
+    if open_filaments {
+        app.page = Page::Filaments;
+    }
+}
+
+fn settings_pdf(app: &mut App, ui: &mut egui::Ui, pal: &theme::Palette, lang: Lang, inner_w: f32) {
+    // Mode
+    theme::card(pal).show(ui, |ui| {
+        theme::constrain_width(ui, inner_w);
+        section_title(
+            ui,
+            pal,
+            lang.pick("Modus", "Mode"),
+            lang.pick("Bepaalt welke gegevens op de PDF staan", "Decides which details appear on the PDF"),
         );
         ui.add_space(8.0);
-        let busy = app.updater.checking || app.updater.downloading;
-        let can_update = app.updater.info.is_some() && !busy;
-        let mut check_now = false;
-        let mut download_now = false;
         ui.horizontal_wrapped(|ui| {
-            let check_label = if app.updater.checking {
+            if theme::chip(ui, pal, lang.pick("Zakelijk", "Professional"), app.settings_draft.is_professional()).clicked() {
+                app.settings_draft.app_mode = "professional".to_string();
+            }
+            if theme::chip(ui, pal, lang.pick("Persoonlijk", "Personal"), !app.settings_draft.is_professional()).clicked() {
+                app.settings_draft.app_mode = "personal".to_string();
+            }
+        });
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new(if app.settings_draft.is_professional() {
+                lang.pick(
+                    "Met bedrijfsgegevens, btw, IBAN en een blok met de klant op de PDF.",
+                    "With company details, VAT, IBAN and a customer block on the PDF.",
+                )
+            } else {
+                lang.pick(
+                    "Zelfde PDF-opmaak, maar zonder bedrijfsgegevens en zonder blok met de klant.",
+                    "Same PDF layout, but without company details and without a customer block.",
+                )
+            })
+            .size(10.5)
+            .color(pal.muted),
+        );
+    });
+    ui.add_space(12.0);
+
+    // Business / customer details
+    theme::card(pal).show(ui, |ui| {
+        theme::constrain_width(ui, inner_w);
+        section_title(
+            ui,
+            pal,
+            if app.settings_draft.is_professional() {
+                lang.pick("Bedrijfsgegevens", "Business details")
+            } else {
+                lang.pick("Jouw gegevens", "Your details")
+            },
+            if app.settings_draft.is_professional() {
+                lang.pick("Staan bovenaan elke afrekening", "Shown at the top of every statement")
+            } else {
+                lang.pick("Blijven buiten de PDF in persoonlijke modus", "Kept off the PDF in personal mode")
+            },
+        );
+        ui.add_space(8.0);
+        if app.settings_draft.is_professional() {
+            theme::text_field(ui, lang.pick("Bedrijfsnaam", "Company name"), &mut app.settings_draft.company_name, pal, "");
+            ui.add_space(6.0);
+            theme::text_field(ui, lang.pick("Adres", "Address"), &mut app.settings_draft.company_address, pal, "");
+            ui.add_space(6.0);
+            theme::field_row(
+                ui,
+                pal,
+                &mut [
+                    (lang.pick("Postcode", "Postal code"), &mut app.settings_draft.company_postal_code, "", 1.0),
+                    (lang.pick("Plaats", "City"), &mut app.settings_draft.company_city, "", 2.0),
+                ],
+            );
+            ui.add_space(6.0);
+            theme::text_field(ui, lang.pick("Land", "Country"), &mut app.settings_draft.company_country, pal, "");
+            ui.add_space(6.0);
+            theme::field_row(
+                ui,
+                pal,
+                &mut [
+                    (lang.pick("Telefoon", "Phone"), &mut app.settings_draft.company_phone, "", 1.0),
+                    (lang.pick("E-mail", "Email"), &mut app.settings_draft.company_email, "", 1.4),
+                ],
+            );
+            ui.add_space(6.0);
+            theme::text_field(ui, lang.pick("Website", "Website"), &mut app.settings_draft.company_website, pal, "");
+            ui.add_space(6.0);
+            theme::field_row(
+                ui,
+                pal,
+                &mut [
+                    (lang.pick("Btw- of KvK-nummer", "VAT or company number"), &mut app.settings_draft.company_vat, "", 1.0),
+                    (lang.pick("IBAN", "IBAN"), &mut app.settings_draft.company_iban, "", 1.3),
+                ],
+            );
+            ui.add_space(6.0);
+            theme::text_field(ui, lang.pick("BIC", "BIC"), &mut app.settings_draft.company_bic, pal, "");
+            ui.add_space(6.0);
+            theme::text_field(
+                ui,
+                lang.pick("Voettekst op de PDF", "Footer text on the PDF"),
+                &mut app.settings_draft.company_footer,
+                pal,
+                lang.pick("Bijvoorbeeld: betaling binnen 14 dagen", "For example: payment within 14 days"),
+            );
+            ui.add_space(10.0);
+            theme::divider(ui, pal);
+            ui.add_space(8.0);
+            section_title(
+                ui,
+                pal,
+                lang.pick("Klantgegevens", "Customer details"),
+                lang.pick("Standaard klant voor nieuwe afrekeningen", "Default customer for new statements"),
+            );
+            ui.add_space(6.0);
+            super::modals::customer_form_fields(
+                ui,
+                pal,
+                lang,
+                &mut app.settings_draft.customer_type,
+                &mut app.settings_draft.customer_company_name,
+                &mut app.settings_draft.customer_first_name,
+                &mut app.settings_draft.customer_last_name,
+                &mut app.settings_draft.customer_address,
+                &mut app.settings_draft.customer_postal_code,
+                &mut app.settings_draft.customer_city,
+                &mut app.settings_draft.customer_country,
+            );
+        } else {
+            theme::text_field(
+                ui,
+                lang.pick("Naam", "Name"),
+                &mut app.settings_draft.user_name,
+                pal,
+                lang.pick("Voor- en achternaam", "First and last name"),
+            );
+            ui.add_space(6.0);
+            theme::text_field(ui, lang.pick("School of klant", "School or customer"), &mut app.settings_draft.school, pal, "");
+            ui.add_space(6.0);
+            theme::text_field(ui, lang.pick("Klas of afdeling", "Class or department"), &mut app.settings_draft.class_name, pal, "");
+        }
+    });
+    ui.add_space(12.0);
+
+    // Document numbering and note
+    theme::card(pal).show(ui, |ui| {
+        theme::constrain_width(ui, inner_w);
+        section_title(
+            ui,
+            pal,
+            lang.pick("Document en nummering", "Document and numbering"),
+            lang.pick("Nummering en standaardtekst voor afrekeningen", "Numbering and default text for statements"),
+        );
+        ui.add_space(8.0);
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                theme::small_label(ui, lang.pick("Documentprefix", "Document prefix"), pal);
+                ui.add(
+                    egui::TextEdit::singleline(&mut app.settings_draft.document_prefix)
+                        .desired_width(90.0)
+                        .char_limit(6)
+                        .margin(Vec2::new(8.0, 7.0)),
+                );
+            });
+            ui.add_space(14.0);
+            ui.vertical(|ui| {
+                theme::small_label(ui, lang.pick("Volgend nummer", "Next number"), pal);
+                ui.label(
+                    RichText::new(format!(
+                        "{}-{}-001",
+                        format::normalize_prefix(&app.settings_draft.document_prefix),
+                        chrono::Local::now().format("%Y")
+                    ))
+                    .size(12.5)
+                    .color(pal.muted),
+                );
+            });
+        });
+        ui.add_space(6.0);
+        theme::multiline_field(
+            ui,
+            lang.pick("Standaard toelichting", "Default note"),
+            &mut app.settings_draft.invoice_note,
+            pal,
+            3,
+        );
+    });
+}
+
+fn settings_about(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    pal: &theme::Palette,
+    lang: Lang,
+    inner_w: f32,
+    _save: &mut bool,
+) {
+    let current = crate::paths::APP_VERSION.to_string();
+    let logo = app.logo_texture.clone();
+    let checking = app.updater.checking;
+    let downloading = app.updater.downloading;
+    let downloaded = app.updater.downloaded.clone();
+    let info = app.updater.info.clone();
+    let bytes = app
+        .updater
+        .bytes_downloaded
+        .load(std::sync::atomic::Ordering::Relaxed);
+    let total = app.updater.total_bytes;
+    let outcome = app.updater.outcome.clone();
+
+    // Current version header
+    theme::card(pal).show(ui, |ui| {
+        theme::constrain_width(ui, inner_w);
+        ui.horizontal(|ui| {
+            if let Some(texture) = &logo {
+                ui.add(egui::Image::from_texture(texture).fit_to_exact_size(Vec2::splat(44.0)));
+            } else {
+                let (rect, _) = ui.allocate_exact_size(Vec2::splat(44.0), Sense::hover());
+                ui.painter().rect_filled(rect, 11.0, pal.accent);
+                ui.painter().text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "PB",
+                    egui::FontId::new(16.0, theme::bold()),
+                    Color32::WHITE,
+                );
+            }
+            ui.add_space(8.0);
+            ui.vertical(|ui| {
+                ui.label(
+                    RichText::new(lang.pick("PrintBill Update Center", "PrintBill Update Center"))
+                        .size(17.0)
+                        .family(theme::bold())
+                        .color(pal.text),
+                );
+                ui.label(
+                    RichText::new(lang.pick(
+                        "Versie, updates en release-informatie",
+                        "Version, updates and release information",
+                    ))
+                    .size(10.8)
+                    .color(pal.muted),
+                );
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                egui::Frame::none()
+                    .fill(pal.accent_soft)
+                    .rounding(10.0)
+                    .inner_margin(egui::Margin::symmetric(12.0, 7.0))
+                    .show(ui, |ui| {
+                        ui.vertical(|ui| {
+                            ui.label(
+                                RichText::new(lang.pick("HUIDIGE VERSIE", "CURRENT VERSION"))
+                                    .size(8.5)
+                                    .family(theme::bold())
+                                    .color(pal.muted),
+                            );
+                            ui.label(
+                                RichText::new(&current)
+                                    .size(16.0)
+                                    .family(theme::bold())
+                                    .color(pal.accent_dark),
+                            );
+                        });
+                    });
+            });
+        });
+    });
+    ui.add_space(12.0);
+
+    // Update status and actions
+    let mut check_now = false;
+    let mut download_now = false;
+    let mut install_now = false;
+    let mut cancel_download = false;
+    let mut view_release = false;
+    theme::card(pal).show(ui, |ui| {
+        theme::constrain_width(ui, inner_w);
+        let (status_title, status_text, status_color, status_icon) = if checking {
+            (
+                lang.pick("Controleren op updates...", "Checking for updates...").to_string(),
+                lang.pick(
+                    "PrintBill maakt contact met GitHub Releases. Een ogenblik.",
+                    "PrintBill is contacting GitHub Releases. One moment.",
+                )
+                .to_string(),
+                pal.accent,
+                "…",
+            )
+        } else if downloading {
+            let ratio = if total > 0 { (bytes as f64 / total as f64).clamp(0.0, 1.0) } else { 0.0 };
+            (
+                format!(
+                    "{} {:.0}%",
+                    lang.pick("Update downloaden", "Downloading update"),
+                    ratio * 100.0
+                ),
+                format!(
+                    "{} / {}",
+                    format::human_size(bytes),
+                    format::human_size(total)
+                ),
+                pal.accent,
+                "↓",
+            )
+        } else if let Some(downloaded) = &downloaded {
+            (
+                lang.pick("Update gedownload", "Update downloaded").to_string(),
+                format!(
+                    "{} {} {}",
+                    lang.pick("PrintBill", "PrintBill"),
+                    downloaded.info.version,
+                    lang.pick("is klaar om te installeren.", "is ready to install."),
+                ),
+                pal.success,
+                "✓",
+            )
+        } else {
+            match &outcome {
+                Some(CheckOutcome::Available(info)) => (
+                    lang.pick("Update beschikbaar", "Update available").to_string(),
+                    format!(
+                        "{} {} → {}",
+                        lang.pick("Nieuwe versie", "New version"),
+                        current,
+                        info.version
+                    ),
+                    pal.warning,
+                    "↑",
+                ),
+                Some(CheckOutcome::UpToDate) => (
+                    lang.pick("PrintBill is up-to-date", "PrintBill is up-to-date").to_string(),
+                    lang.pick(
+                        "Je gebruikt de nieuwste versie van PrintBill.",
+                        "You are using the latest version of PrintBill.",
+                    )
+                    .to_string(),
+                    pal.success,
+                    "✓",
+                ),
+                Some(CheckOutcome::Failed(error)) => (
+                    error.title(lang).to_string(),
+                    error.message(lang),
+                    pal.danger,
+                    "!",
+                ),
+                Some(CheckOutcome::Cancelled) => (
+                    lang.pick("Update geannuleerd", "Update cancelled").to_string(),
+                    lang.pick("De download is gestopt.", "The download was stopped.").to_string(),
+                    pal.muted,
+                    "–",
+                ),
+                None => (
+                    lang.pick("Nog niet gecontroleerd", "Not checked yet").to_string(),
+                    lang.pick(
+                        "PrintBill controleert automatisch bij het opstarten. Je kunt nu handmatig controleren.",
+                        "PrintBill checks automatically at startup. You can check manually now.",
+                    )
+                    .to_string(),
+                    pal.muted,
+                    "?",
+                ),
+            }
+        };
+
+        egui::Frame::none()
+            .fill(pal.soft(status_color))
+            .rounding(12.0)
+            .stroke(egui::Stroke::new(1.0, status_color.gamma_multiply(0.35)))
+            .inner_margin(egui::Margin::symmetric(14.0, 12.0))
+            .show(ui, |ui| {
+                theme::constrain_width(ui, (inner_w - 28.0).max(160.0));
+                ui.horizontal(|ui| {
+                    if checking {
+                        ui.spinner();
+                    } else {
+                        let (rect, _) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::hover());
+                        ui.painter().circle_filled(rect.center(), 14.0, status_color);
+                        ui.painter().text(
+                            rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            status_icon,
+                            egui::FontId::new(15.0, theme::bold()),
+                            Color32::WHITE,
+                        );
+                    }
+                    ui.vertical(|ui| {
+                        ui.label(
+                            RichText::new(status_title)
+                                .size(13.5)
+                                .family(theme::bold())
+                                .color(if status_color == pal.muted { pal.text } else { status_color }),
+                        );
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(status_text).size(10.8).color(pal.text),
+                            )
+                            .wrap(),
+                        );
+                    });
+                });
+                if downloading {
+                    let ratio = if total > 0 { (bytes as f64 / total as f64).clamp(0.0, 1.0) } else { 0.0 };
+                    ui.add_space(8.0);
+                    ui.add(
+                        egui::ProgressBar::new(ratio as f32)
+                            .desired_width(ui.available_width())
+                            .animate(true)
+                            .text(format!("{:.0}%", ratio * 100.0)),
+                    );
+                }
+                if let Some(CheckOutcome::Failed(error)) = &outcome {
+                    if !checking && !downloading && downloaded.is_none() {
+                        ui.add_space(6.0);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(format!(
+                                    "{} {}",
+                                    lang.pick("Details:", "Details:"),
+                                    error.detail
+                                ))
+                                .size(9.5)
+                                .color(pal.muted),
+                            )
+                            .wrap(),
+                        );
+                    }
+                }
+            });
+
+        ui.add_space(12.0);
+        ui.horizontal_wrapped(|ui| {
+            let check_label = if checking {
                 lang.pick("Controleren...", "Checking...")
+            } else if outcome.is_some_and(|o| matches!(o, CheckOutcome::Failed(_))) {
+                lang.pick("Opnieuw controleren", "Check again")
             } else {
                 lang.pick("Controleren op updates", "Check for updates")
             };
             let response = ui.add_enabled(
-                !busy,
-                egui::Button::new(RichText::new(check_label).size(12.0).color(pal.text))
-                    .fill(pal.surface)
-                    .rounding(8.0)
-                    .stroke(egui::Stroke::new(1.0, pal.border))
-                    .min_size(Vec2::new(0.0, 27.0)),
+                !checking && !downloading,
+                egui::Button::new(
+                    RichText::new(check_label)
+                        .size(13.0)
+                        .family(theme::bold())
+                        .color(if checking || downloading { pal.muted } else { Color32::WHITE }),
+                )
+                .fill(if checking || downloading { pal.surface_alt } else { pal.accent })
+                .rounding(9.0)
+                .stroke(egui::Stroke::NONE)
+                .min_size(Vec2::new(0.0, 34.0)),
             );
             if response.clicked() {
                 check_now = true;
             }
+            let can_update = info.is_some() && !checking && !downloading && downloaded.is_none();
             if can_update
-                && theme::secondary_small(ui, pal, lang.pick("Nu updaten", "Update now")).clicked()
+                && theme::secondary(ui, pal, lang.pick("Nu updaten", "Update now")).clicked()
             {
                 download_now = true;
             }
+            if downloaded.is_some()
+                && !downloading
+                && theme::primary(
+                    ui,
+                    pal,
+                    lang.pick("Installeren en afsluiten", "Install and close"),
+                )
+                .clicked()
+            {
+                install_now = true;
+            }
+            if downloading && theme::secondary(ui, pal, lang.pick("Annuleren", "Cancel")).clicked() {
+                cancel_download = true;
+            }
         });
-        if check_now {
-            app.start_update_check(true);
-        }
-        if download_now {
-            app.start_update_download();
-        }
-        ui.add_space(6.0);
-        let (status, kind) = app.updater.status_line(lang);
-        ui.add(
-            egui::Label::new(
-                RichText::new(status)
-                    .size(10.5)
-                    .color(kind.color(pal)),
-            )
-            .wrap(),
-        );
-        if let Some(outcome) = &app.updater.outcome {
-            if let crate::updater::CheckOutcome::Failed(error) = outcome {
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(format!(
-                            "{} {}",
-                            lang.pick("Details:", "Details:"),
-                            error.detail
-                        ))
-                        .size(9.5)
-                        .color(pal.muted),
-                    )
-                    .wrap(),
-                );
+        if let Some(info) = &info {
+            if !checking && !downloading {
+                ui.add_space(5.0);
+                if info.release_url.starts_with("https://github.com/PrintBill/PrintBill-rs/releases/") {
+                    if theme::ghost(ui, pal, lang.pick("Release bekijken op GitHub", "View release on GitHub")).clicked() {
+                        view_release = true;
+                    }
+                }
             }
         }
     });
+
+    // Release details
+    if let Some(info) = &info {
+        ui.add_space(12.0);
+        theme::card(pal).show(ui, |ui| {
+            theme::constrain_width(ui, inner_w);
+            section_title(
+                ui,
+                pal,
+                lang.pick("Release-informatie", "Release information"),
+                lang.pick("Beschikbare versie van GitHub Releases", "Available version from GitHub Releases"),
+            );
+            ui.add_space(8.0);
+            theme::kv(ui, pal, lang.pick("Huidige versie", "Current version"), &current);
+            ui.add_space(4.0);
+            theme::kv(ui, pal, lang.pick("Beschikbare versie", "Available version"), &info.version.to_text());
+            ui.add_space(4.0);
+            theme::kv(ui, pal, lang.pick("Installer", "Installer"), &info.asset.name);
+            ui.add_space(4.0);
+            theme::kv(
+                ui,
+                pal,
+                lang.pick("Bestandsgrootte", "File size"),
+                &format::human_size(info.asset.size),
+            );
+        });
+    }
+
+    // Privacy note
+    ui.add_space(12.0);
+    theme::card(pal).show(ui, |ui| {
+        theme::constrain_width(ui, inner_w);
+        section_title(
+            ui,
+            pal,
+            lang.pick("Updates en privacy", "Updates and privacy"),
+            lang.pick("Wat GitHub ontvangt en wat lokaal blijft", "What GitHub receives and what stays local"),
+        );
+        ui.add_space(6.0);
+        ui.add(
+            egui::Label::new(
+                RichText::new(lang.pick(
+                    "PrintBill controleert via HTTPS de nieuwste release op GitHub. Daarbij wordt alleen de appversie als user agent meegestuurd; je prints, instellingen en bestanden blijven lokaal. Een installer wordt pas gedownload als je zelf op Nu updaten klikt en wordt vóór installatie gecontroleerd met de SHA-256-digest van de release.",
+                    "PrintBill checks the latest release on GitHub over HTTPS. Only the app version is sent as user agent; your prints, settings and files stay local. An installer is downloaded only when you click Update now and is verified before installation with the SHA-256 digest from the release.",
+                ))
+                .size(10.2)
+                .color(pal.muted),
+            )
+            .wrap(),
+        );
+    });
+
+    if check_now {
+        app.paths.log_line("settings: check for updates clicked");
+        app.start_update_check(true);
+        ui.ctx().request_repaint();
+    }
+    if download_now {
+        app.start_update_download();
+    }
+    if cancel_download {
+        app.cancel_update_download();
+    }
+    if install_now {
+        let ctx = ui.ctx().clone();
+        app.install_downloaded_update(&ctx);
+    }
+    if view_release {
+        if let Some(info) = &info {
+            crate::app::open_file(std::path::Path::new(&info.release_url));
+        }
+    }
 }
 
 fn section_title(ui: &mut egui::Ui, pal: &theme::Palette, title: &str, subtitle: &str) {

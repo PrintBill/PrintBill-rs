@@ -85,7 +85,7 @@ choose to install it.
 ## Install
 
 1. Open the [latest release](https://github.com/PrintBill/PrintBill-rs/releases/latest).
-2. Download `PrintBill-Setup-1.3.0.exe`.
+2. Download `PrintBill-Setup-1.3.1.exe`.
 3. Start the installer. The default program folder is
    `C:\Program Files\PrintBill`.
 4. Finish the installation and start PrintBill.
@@ -129,7 +129,7 @@ target\release\printbill.exe
 ```
 
 The executable is `target\release\printbill.exe`. The icon and the version
-information (1.3.0.0) are added by `build.rs` and come from the Cargo version.
+information (1.3.1.0) are added by `build.rs` and come from the Cargo version.
 
 For a separate test folder:
 
@@ -159,7 +159,7 @@ installer\build_installer.bat
 
 It builds the release executable, copies only the program and licence files to
 `dist\PrintBillRust`, and compiles `installer\PrintBill.iss` with Inno Setup 6.
-The result is `dist\PrintBill-Setup-1.3.0.exe`.
+The result is `dist\PrintBill-Setup-1.3.1.exe`.
 
 The build fails if a database file or a `Database` folder is found in the
 staging folder, so test data cannot end up in a public installer.
@@ -180,13 +180,16 @@ new version available to all users:
    `1.3.1` or `2.0.0`.
 2. Build the installer. The asset name must be
    `PrintBill-Setup-<version>.exe`.
-3. Create a published (not draft, not pre-release) GitHub release with a
-   semantic tag such as `v1.3.0` and upload the installer as an asset.
+3. Create a published (not draft, not pre-release) GitHub release. The
+   existing workflow uses tag `v1`; semantic tags such as `v1.3.1` also work.
+   Upload the installer as an asset.
 
 GitHub adds a `sha256:` digest to the uploaded asset. PrintBill reads that digest
-from the release API. A release without a `PrintBill-Setup-*.exe` asset, a valid
-version, a matching asset URL or a SHA-256 digest is rejected with a clear
-error. No updater code change is needed for future releases.
+from the release API. The version comes from the tag, or from the release name
+or installer asset when the tag is `v1`. A release without a
+`PrintBill-Setup-*.exe` asset, a valid version, a matching asset URL or a
+SHA-256 digest is rejected with a clear error. No updater code change is needed
+for future releases.
 
 ## Project structure
 
@@ -269,4 +272,4 @@ Designed and built by the PrintBill contributors.
 - Fonts: DejaVu Sans.
 - Logo: PrintBill.
 
-Version: **1.3.0**
+Version: **1.3.1**

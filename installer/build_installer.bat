@@ -67,6 +67,6 @@ echo ============================================
 echo  Done
 echo ============================================
 echo  Executable : %ROOT%\target\release\printbill.exe
-echo  Installer  : %ROOT%\dist\PrintBill-Setup-1.3.0.exe
+echo  Installer  : %ROOT%\dist\PrintBill-Setup-1.3.1.exe
 echo ============================================
 exit /b 0

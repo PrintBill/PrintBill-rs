@@ -237,6 +237,7 @@ pub struct App {
     pub busy_message: Option<String>,
     pub first_run: bool,
     pub updater: UpdaterState,
+    pub settings_category: usize,
 }
 
 impl App {
@@ -301,6 +302,7 @@ impl App {
             busy_message: None,
             first_run,
             updater: UpdaterState::new(),
+            settings_category: 0,
         };
         app.reload();
         if app.page == Page::Invoices {
@@ -1122,13 +1124,18 @@ impl App {
                         Lang::Nl => "Database gewist. Alle gegevens en instellingen zijn terug naar de beginwaarden.".to_string(),
                         Lang::En => "Database wiped. All data and settings are back to their defaults.".to_string(),
                     });
+                    self.paths.log_line("reset database: success");
                     self.toast(
                         self.t("Database gewist", "Database wiped"),
                         ToastKind::Success,
                     );
                     self.reload();
                 }
-                Err(error) => self.toast(error, ToastKind::Error),
+                Err(error) => {
+                    self.paths.log_line(&format!("reset database: failed: {error}"));
+                    self.settings_message = Some(error.clone());
+                    self.toast(error, ToastKind::Error);
+                }
             },
         }
     }

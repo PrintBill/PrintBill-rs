@@ -617,15 +617,17 @@ pub fn modal_frame(palette: &Palette) -> Frame {
 }
 
 pub fn dim_background(ctx: &egui::Context) {
+    // This layer covers the whole window and takes pointer input, so controls
+    // behind a dialog (Reset database, Check for updates, settings fields)
+    // cannot be clicked and cannot open a hidden second dialog.
+    let screen = ctx.screen_rect();
     egui::Area::new(egui::Id::new("printbill_dim"))
         .order(egui::Order::Middle)
         .fixed_pos(egui::Pos2::ZERO)
-        .interactable(false)
+        .interactable(true)
         .show(ctx, |ui| {
-            ui.painter().rect_filled(
-                ctx.screen_rect(),
-                0.0,
-                Color32::from_black_alpha(60),
-            );
+            ui.set_min_size(screen.size());
+            let (rect, _) = ui.allocate_exact_size(screen.size(), Sense::click());
+            ui.painter().rect_filled(rect, 0.0, Color32::from_black_alpha(60));
         });
 }
