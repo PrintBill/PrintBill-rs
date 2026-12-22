@@ -190,7 +190,7 @@ fn main() {
         }
         return;
     }
-    if !claim_single_instance() {
+    if std::env::var_os("PRINTBILL_MULTI_INSTANCE").is_none() && !claim_single_instance() {
         return;
     }
 

@@ -212,6 +212,7 @@ pub struct App {
     pub stats: DashboardStats,
     pub months: Vec<(String, i64)>,
     pub selected: BTreeSet<i64>,
+    pub print_focus: Option<i64>,
     pub print_search: String,
     pub print_status: String,
     pub print_project: i64,
@@ -277,6 +278,7 @@ impl App {
             stats: DashboardStats::default(),
             months: Vec::new(),
             selected: BTreeSet::new(),
+            print_focus: None,
             print_search: String::new(),
             print_status: String::new(),
             print_project: 0,
@@ -402,6 +404,11 @@ impl App {
             .filter_map(|job| job.id)
             .collect();
         self.selected.retain(|id| present.contains(id));
+        if let Some(focused) = self.print_focus {
+            if !self.prints.iter().any(|job| job.id == Some(focused)) {
+                self.print_focus = None;
+            }
+        }
     }
 
     pub fn open_print_ids(&self) -> Vec<i64> {
@@ -785,8 +792,14 @@ impl App {
 
     pub fn choose_and_import(&mut self) {
         let files = rfd::FileDialog::new()
-            .add_filter(self.t("3MF-bestanden", "3MF files"), &["3mf"])
-            .set_title(self.t("Kies 3MF-bestanden", "Choose 3MF files"))
+            .add_filter(
+                self.t("Geslicede 3MF-bestanden", "Sliced 3MF files"),
+                &["3mf"],
+            )
+            .set_title(self.t(
+                "Kies geslicede 3MF-bestanden",
+                "Choose sliced 3MF files",
+            ))
             .pick_files();
         if let Some(files) = files {
             let outcomes = self.import_paths(files, true);
@@ -1219,12 +1232,24 @@ impl App {
                 .collect()
         });
         if !dropped.is_empty() {
+            let total = dropped.len();
             let three_mf: Vec<PathBuf> = dropped
                 .into_iter()
                 .filter(|path| path.to_string_lossy().to_lowercase().ends_with(".3mf"))
                 .collect();
-            let outcomes = self.import_paths(three_mf, true);
-            self.report_imports(&outcomes);
+            if three_mf.len() < total {
+                self.toast(
+                    self.t(
+                        "Alleen geslicede 3MF-bestanden (.3mf of .gcode.3mf) worden ondersteund.",
+                        "Only sliced 3MF files (.3mf or .gcode.3mf) are supported.",
+                    ),
+                    ToastKind::Warning,
+                );
+            }
+            if !three_mf.is_empty() {
+                let outcomes = self.import_paths(three_mf, true);
+                self.report_imports(&outcomes);
+            }
         }
 
         // Watch the incoming folder.
@@ -1255,13 +1280,17 @@ impl App {
         let pal = self.pal.clone();
         let narrow = ctx.screen_rect().width() < 980.0;
         egui::SidePanel::left("sidebar")
-            .exact_width(if narrow { 220.0 } else { 236.0 })
+            .exact_width(if narrow { 212.0 } else { 242.0 })
             .resizable(false)
             .frame(
                 egui::Frame::none()
-                    .fill(pal.surface)
-                    .inner_margin(egui::Margin::symmetric(16.0, 18.0))
-                    .stroke(egui::Stroke::new(1.0, pal.border)),
+                    .fill(pal.sidebar)
+                    .inner_margin(egui::Margin {
+                        left: 14.0,
+                        right: 14.0,
+                        top: 20.0,
+                        bottom: 16.0,
+                    }),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
@@ -1280,12 +1309,12 @@ impl App {
                     if let Some(texture) = &self.logo_texture {
                         ui.add(
                             egui::Image::from_texture(texture)
-                                .fit_to_exact_size(Vec2::splat(38.0)),
+                                .fit_to_exact_size(Vec2::splat(40.0)),
                         );
                     } else {
                         let (rect, _) =
-                            ui.allocate_exact_size(Vec2::splat(38.0), egui::Sense::hover());
-                        ui.painter().rect_filled(rect, 10.0, pal.accent);
+                            ui.allocate_exact_size(Vec2::splat(40.0), egui::Sense::hover());
+                        ui.painter().rect_filled(rect, 9.0, pal.accent);
                         ui.painter().text(
                             rect.center(),
                             egui::Align2::CENTER_CENTER,
@@ -1294,27 +1323,41 @@ impl App {
                             Color32::WHITE,
                         );
                     }
-                    ui.add_space(6.0);
+                    ui.add_space(4.0);
                     ui.vertical(|ui| {
                         ui.label(
                             RichText::new("PrintBill")
-                                .size(17.0)
+                                .size(19.0)
                                 .family(theme::bold())
-                                .color(pal.text),
+                                .color(pal.sidebar_text),
                         );
                         ui.label(
-                            RichText::new(self.t("3D print administratie", "3D print administration"))
-                                .size(10.0)
-                                .color(pal.muted),
+                            RichText::new(self.t("3D-PRINTADMINISTRATIE", "3D PRINT ADMINISTRATION"))
+                                .size(8.5)
+                                .family(theme::bold())
+                                .color(pal.sidebar_muted),
                         );
                     });
                 });
-                ui.add_space(26.0);
+                ui.add_space(14.0);
+                let (line_rect, _) = ui.allocate_exact_size(
+                    Vec2::new(ui.available_width(), 3.0),
+                    egui::Sense::hover(),
+                );
+                let half = line_rect.width() * 0.58;
+                let left = egui::Rect::from_min_size(line_rect.min, Vec2::new(half, 3.0));
+                let right = egui::Rect::from_min_size(
+                    egui::pos2(line_rect.left() + half, line_rect.top()),
+                    Vec2::new(line_rect.width() - half, 3.0),
+                );
+                ui.painter().rect_filled(left, 1.5, pal.accent);
+                ui.painter().rect_filled(right, 1.5, pal.brand_cyan);
+                ui.add_space(20.0);
 
                 let open_count = self.open_count;
                 let items = [
                     (Page::Dashboard, theme::Icon::Dashboard, self.t("Overzicht", "Overview"), None),
-                    (Page::Prints, theme::Icon::Prints, self.t("Prints", "Prints"), Some(open_count)),
+                    (Page::Prints, theme::Icon::Prints, self.t("Printgeschiedenis", "Print history"), Some(open_count)),
                     (Page::Import, theme::Icon::Import, self.t("Importeren", "Import"), None),
                     (Page::Projects, theme::Icon::Projects, self.t("Projecten", "Projects"), None),
                     (Page::Filaments, theme::Icon::Filament, self.t("Filamenten", "Filaments"), None),
@@ -1332,33 +1375,70 @@ impl App {
                             self.invoice_open = None;
                         }
                     }
-                    ui.add_space(3.0);
+                    ui.add_space(2.0);
                 }
 
+                let footer_starts = ui.cursor().top();
+                let compact_footer = ctx.screen_rect().bottom() - footer_starts < 170.0;
+                let version_line = |ui: &mut egui::Ui| {
+                    ui.horizontal(|ui| {
+                        let (rect, _) = ui.allocate_exact_size(Vec2::splat(10.0), egui::Sense::hover());
+                        ui.painter().circle_filled(rect.center(), 3.0, pal.brand_cyan);
+                        ui.label(
+                            RichText::new(format!("{} {}", self.t("Versie", "Version"), crate::paths::APP_VERSION))
+                                .size(10.5)
+                                .color(pal.sidebar_muted),
+                        );
+                    });
+                };
+                if compact_footer {
+                    ui.add_space(6.0);
+                    version_line(ui);
+                } else {
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                    ui.label(
-                        RichText::new(format!("{} {}", self.t("Versie", "Version"), crate::paths::APP_VERSION))
-                            .size(10.0)
-                            .color(pal.muted),
-                    );
-                    ui.add_space(8.0);
-                    if theme::secondary_small(ui, &pal, self.t("Open datamap", "Open data folder")).clicked() {
+                    version_line(ui);
+                    ui.add_space(10.0);
+                    let button = egui::Button::new(
+                        RichText::new(format!("{}  \u{2197}", self.t("Open datamap", "Open data folder")))
+                            .size(12.0)
+                            .family(theme::bold())
+                            .color(pal.sidebar_text),
+                    )
+                    .fill(theme::alpha(Color32::WHITE, 12))
+                    .stroke(egui::Stroke::new(1.0, theme::alpha(Color32::WHITE, 26)))
+                    .rounding(7.0)
+                    .min_size(Vec2::new(ui.available_width(), 32.0));
+                    if ui.add(button).clicked() {
                         open_in_explorer(&self.paths.base);
                     }
-                    ui.add_space(6.0);
+                    ui.add_space(10.0);
                     let folder = self.paths.base.display().to_string();
-                    let short = if folder.chars().count() > 30 {
-                        format!("...{}", folder.chars().rev().take(27).collect::<String>().chars().rev().collect::<String>())
+                    let short = if folder.chars().count() > 32 {
+                        format!("...{}", folder.chars().rev().take(29).collect::<String>().chars().rev().collect::<String>())
                     } else {
                         folder
                     };
-                    ui.label(RichText::new(short).size(10.0).color(pal.muted));
-                    ui.add_space(2.0);
-                    theme::small_label(ui, self.t("Lokale opslag", "Local storage"), &pal);
+                    ui.add(
+                        egui::Label::new(RichText::new(short).size(10.0).color(pal.sidebar_muted))
+                            .wrap(),
+                    );
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(self.t("LOKALE OPSLAG", "LOCAL STORAGE"))
+                            .size(9.0)
+                            .family(theme::bold())
+                            .color(pal.sidebar_muted),
+                    );
                     ui.add_space(10.0);
-                    theme::divider(ui, &pal);
+                    let (rect, _) = ui.allocate_exact_size(
+                        Vec2::new(ui.available_width(), 1.0),
+                        egui::Sense::hover(),
+                    );
+                    ui.painter()
+                        .rect_filled(rect, 0.0, theme::alpha(Color32::WHITE, 24));
                     ui.add_space(10.0);
                 });
+                }
             });
     }
 
@@ -1368,7 +1448,7 @@ impl App {
         }
         let pal = self.pal.clone();
         egui::Area::new(egui::Id::new("toasts"))
-            .anchor(egui::Align2::RIGHT_BOTTOM, Vec2::new(-22.0, -22.0))
+            .anchor(egui::Align2::RIGHT_BOTTOM, Vec2::new(-24.0, -24.0))
             .order(egui::Order::Foreground)
             .interactable(false)
             .show(ctx, |ui| {
@@ -1382,24 +1462,25 @@ impl App {
                         };
                         egui::Frame::none()
                             .fill(pal.surface)
-                            .rounding(10.0)
+                            .rounding(9.0)
                             .stroke(egui::Stroke::new(1.0, pal.border))
-                            .inner_margin(egui::Margin::symmetric(14.0, 11.0))
+                            .inner_margin(egui::Margin::symmetric(12.0, 11.0))
                             .shadow(egui::epaint::Shadow {
-                                offset: Vec2::new(0.0, 6.0),
-                                blur: 18.0,
+                                offset: Vec2::new(0.0, 8.0),
+                                blur: 24.0,
                                 spread: 0.0,
-                                color: Color32::from_black_alpha(30),
+                                color: Color32::from_black_alpha(42),
                             })
                             .show(ui, |ui| {
-                                ui.set_max_width(380.0);
+                                ui.set_max_width(390.0);
                                 ui.horizontal(|ui| {
-                                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(8.0), egui::Sense::hover());
-                                    ui.painter().circle_filled(rect.center(), 4.0, color);
+                                    let (rect, _) = ui.allocate_exact_size(Vec2::new(4.0, 20.0), egui::Sense::hover());
+                                    ui.painter().rect_filled(rect, 2.0, color);
+                                    ui.add_space(2.0);
                                     ui.label(RichText::new(&toast.text).size(12.5).color(pal.text));
                                 });
                             });
-                        ui.add_space(6.0);
+                        ui.add_space(8.0);
                     }
                 });
             });
@@ -1417,12 +1498,12 @@ impl eframe::App for App {
 
         let pal = self.pal.clone();
         let narrow = ctx.screen_rect().width() < 980.0;
-        let side_margin = if narrow { 16.0 } else { 28.0 };
+        let side_margin = if narrow { 18.0 } else { 34.0 };
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::none()
                     .fill(pal.bg)
-                    .inner_margin(egui::Margin { left: side_margin, right: side_margin, top: 22.0, bottom: 16.0 }),
+                    .inner_margin(egui::Margin { left: side_margin, right: side_margin, top: 26.0, bottom: 18.0 }),
             )
             .show(ctx, |ui| {
                 // Both directions scroll as a fallback when a window is very
@@ -1469,26 +1550,30 @@ pub fn page_header(
     subtitle: &str,
     mut actions: impl FnMut(&mut egui::Ui),
 ) {
-    let compact = ui.available_width() < 640.0;
+    let compact = ui.available_width() < 700.0;
     let mut draw_title = |ui: &mut egui::Ui| {
-        ui.vertical(|ui| {
-            ui.label(
-                RichText::new(title)
-                    .size(if compact { 21.0 } else { 25.0 })
-                    .family(theme::bold())
-                    .color(palette.text),
-            );
-            ui.add_space(1.0);
-            ui.label(RichText::new(subtitle).size(12.0).color(palette.muted));
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            let (bar, _) = ui.allocate_exact_size(Vec2::new(3.0, 46.0), egui::Sense::hover());
+            ui.painter().rect_filled(bar, 1.5, palette.accent);
+            ui.vertical(|ui| {
+                ui.label(
+                    RichText::new(title)
+                        .size(if compact { 23.0 } else { 28.0 })
+                        .family(theme::bold())
+                        .color(palette.text),
+                );
+                ui.label(RichText::new(subtitle).size(12.5).color(palette.muted));
+            });
         });
     };
     if compact {
         draw_title(ui);
-        ui.add_space(6.0);
+        ui.add_space(10.0);
         ui.horizontal_wrapped(|ui| {
             actions(ui);
         });
-        ui.add_space(8.0);
+        ui.add_space(14.0);
         return;
     }
     ui.horizontal(|ui| {
@@ -1497,22 +1582,26 @@ pub fn page_header(
             actions(ui);
         });
     });
-    ui.add_space(18.0);
+    ui.add_space(22.0);
 }
 
 pub fn thumbnail(ui: &mut egui::Ui, thumbs: &mut Thumbs, path: &str, size: f32, palette: &Palette) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
-    ui.painter().rect_filled(rect, 9.0, palette.surface_alt);
+    ui.painter().rect_filled(rect, 7.0, palette.surface_alt);
+    ui.painter().rect_stroke(
+        rect,
+        7.0,
+        egui::Stroke::new(1.0, theme::alpha(palette.border, 170)),
+    );
     if let Some(texture) = thumbs.get(ui.ctx(), path) {
         let image = egui::Image::new(egui::load::SizedTexture::new(texture.id(), rect.size()))
-            .rounding(9.0);
+            .rounding(7.0);
         image.paint_at(ui, rect);
     } else {
-        ui.painter().text(
+        theme::draw_icon(
+            ui.painter(),
             rect.center(),
-            egui::Align2::CENTER_CENTER,
-            "3D",
-            egui::FontId::new(size * 0.26, theme::bold()),
+            theme::Icon::Printer,
             palette.muted,
         );
     }

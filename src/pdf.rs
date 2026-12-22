@@ -771,13 +771,7 @@ impl<'a> Doc<'a> {
     const THUMB: f32 = 38.0;
     const TABLE_HEAD_H: f32 = 6.0;
     const TABLE_ROW_H: f32 = 6.6;
-    const ITEM_GAP: f32 = 7.5;
     const TE_VERGOEDEN_H: f32 = 26.0;
-
-    fn item_height(item: &InvoiceItem) -> f32 {
-        let rows = Self::filament_lines(item).len().max(1) as f32;
-        Self::CARD_H + 1.5 + Self::TABLE_HEAD_H + rows * Self::TABLE_ROW_H + Self::ITEM_GAP
-    }
 
     /// Draw the colour swatch. A missing or invalid colour gets a neutral grey
     /// swatch, so every filament row always has a visible square.
@@ -940,8 +934,23 @@ impl<'a> Doc<'a> {
             + if invoice.include_extra { 1 } else { 0 }
     }
 
-    fn totals_height(invoice: &Invoice) -> f32 {
-        42.4 + Self::total_rows(invoice) as f32 * 6.2
+    fn totals_height(invoice: &Invoice, compact: bool) -> f32 {
+        if compact {
+            36.8 + Self::total_rows(invoice) as f32 * 5.2
+        } else {
+            42.4 + Self::total_rows(invoice) as f32 * 6.2
+        }
+    }
+
+    /// Height from the "Totaaloverzicht" heading down to the bottom of the
+    /// payment panel (personal) or the last note/footer line (professional).
+    fn total_block_height(&self, invoice: &Invoice, compact: bool) -> f32 {
+        let base = Self::totals_height(invoice, compact);
+        if self.profile.professional {
+            base + 4.0 + self.tail_reserve(invoice)
+        } else {
+            base + if compact { 2.5 } else { 5.0 } + Self::TE_VERGOEDEN_H
+        }
     }
 
     fn tail_reserve(&self, invoice: &Invoice) -> f32 {
@@ -960,7 +969,13 @@ impl<'a> Doc<'a> {
         height
     }
 
-    fn total_overview(&self, invoice: &Invoice, items: &[InvoiceItem], top: f32) -> f32 {
+    fn total_overview(
+        &self,
+        invoice: &Invoice,
+        items: &[InvoiceItem],
+        top: f32,
+        compact: bool,
+    ) -> f32 {
         self.text(
             self.t("Totaaloverzicht", "Total summary"),
             11.5,
@@ -970,7 +985,7 @@ impl<'a> Doc<'a> {
             true,
         );
 
-        let strip_top = top - 6.5;
+        let strip_top = top - if compact { 3.5 } else { 6.5 };
         let strip_h = 17.0;
         let strip_bottom = strip_top - strip_h;
         self.rect(MARGIN, strip_bottom, CONTENT_W, strip_h, Ink::LIGHT);
@@ -1022,14 +1037,16 @@ impl<'a> Doc<'a> {
             rows.push((self.t("Overige kosten", "Other costs"), invoice.extra_cost_cents));
         }
         let label_x = MARGIN + CONTENT_W * 0.52;
-        let mut y = strip_bottom - 6.4;
+        let row_start = strip_bottom - if compact { 4.4 } else { 6.4 };
+        let row_step = if compact { 5.2 } else { 6.2 };
+        let mut y = row_start;
         for (label, amount) in &rows {
             self.text(label, 8.4, label_x, y, Ink::TEXT, false);
             self.right(&format::money(*amount), 8.8, RIGHT - 5.0, y, Ink::NAVY, true);
-            y -= 6.2;
+            y -= row_step;
         }
 
-        let bar_top = y - 1.0;
+        let bar_top = y - if compact { 0.4 } else { 1.0 };
         let bar_h = 11.5;
         let bar_bottom = bar_top - bar_h;
         self.rect(MARGIN, bar_bottom, CONTENT_W, bar_h, Ink::NAVY);
@@ -1198,13 +1215,18 @@ pub fn generate(
         total_pages: 1,
     };
 
-    let bottom_limit = 23.0;
+    let bottom_limit = 20.5;
     let first_items_top;
+
+    // Statements with one or two prints must fit on a single page together
+    // with the total overview. Tighten only the outer spacing around the header
+    // and between blocks; cards, images and font sizes stay unchanged.
+    let compact_first = items.len() <= 2;
 
     // Draw the first page header and the party blocks before pagination, so the
     // print cards use exactly the space that is left on the page.
     doc.header(invoice, false);
-    let party_top = PAGE_H - 45.0;
+    let party_top = PAGE_H - if compact_first { 41.0 } else { 45.0 };
     let party_gap = 8.0;
     let party_width = (CONTENT_W - party_gap) / 2.0;
     let right_col = MARGIN + CONTENT_W - party_width;
@@ -1222,50 +1244,62 @@ pub fn generate(
         last_party = Some(recipient_last);
     }
     let first_heading_y = match last_party {
-        Some(last) => last - 9.5,
+        Some(last) => last - if compact_first { 6.0 } else { 9.5 },
         None => PAGE_H - 54.0,
     };
-    first_items_top = first_heading_y - 6.5;
+    first_items_top = first_heading_y - if compact_first { 5.0 } else { 6.5 };
 
-    // Pack the print blocks into pages. The total overview always sits below
-    // the last print on the final page, with room for payment details.
-    let heights: Vec<f32> = items.iter().map(Doc::item_height).collect();
-    let totals_height = Doc::totals_height(invoice) + doc.tail_reserve(invoice) + 5.0;
-    let cont_items_top = PAGE_H - 33.0 - 6.5;
-    let first_avail = first_items_top - bottom_limit;
-    let cont_avail = cont_items_top - bottom_limit;
-    let mut pages: Vec<Vec<usize>> = Vec::new();
-    let mut current: Vec<usize> = Vec::new();
-    let mut used = 0.0;
-    let mut avail = first_avail;
-    // Keep the print cards at their fixed size and put at most two on a
-    // page. Three prints become 2 + (1 with total); four prints become
-    // 2 + 2 + (total on its own page); five prints become 2 + 2 + (1 with
-    // total), and so on.
+    // Fixed pagination by print count: at most two cards per page. The total
+    // overview shares the page with one or two prints, and with the last print
+    // when the count is odd. With an even count of four or more it gets its own
+    // page so full pairs stay together.
     const MAX_PRINTS_PER_PAGE: usize = 2;
-    for index in 0..items.len() {
-        if !current.is_empty()
-            && (current.len() >= MAX_PRINTS_PER_PAGE || used + heights[index] > avail)
-        {
-            pages.push(std::mem::take(&mut current));
-            used = 0.0;
-            avail = cont_avail;
-        }
-        used += heights[index];
-        current.push(index);
+    let mut pages: Vec<Vec<usize>> = Vec::new();
+    for chunk in (0..items.len()).collect::<Vec<usize>>().chunks(MAX_PRINTS_PER_PAGE) {
+        pages.push(chunk.to_vec());
     }
-    if !current.is_empty() || pages.is_empty() {
-        pages.push(current);
-    }
-    let last_used: f32 = pages
-        .last()
-        .map(|page| page.iter().map(|&index| heights[index]).sum())
-        .unwrap_or(0.0);
-    let last_avail = if pages.len() == 1 { first_avail } else { cont_avail };
-    if last_used + totals_height > last_avail {
-        // The total overview does not fit under the last print. Give it its
-        // own page without moving prints to earlier/later pages.
+    if pages.is_empty() {
         pages.push(Vec::new());
+    }
+    let count = items.len();
+    let separate_total = count >= 3
+        && pages
+            .last()
+            .map(|page| page.len() >= MAX_PRINTS_PER_PAGE)
+            .unwrap_or(false);
+    if separate_total {
+        pages.push(Vec::new());
+    }
+    let compact_total = count <= 2;
+    let cont_items_top = PAGE_H - 33.0 - 6.5;
+    let item_gap = if compact_first { 3.5 } else { 6.5 };
+    let block_height = |page: &Vec<usize>| -> f32 {
+        page.iter()
+            .map(|&index| {
+                let rows = Doc::filament_lines(&items[index]).len().max(1) as f32;
+                Doc::CARD_H + Doc::TABLE_HEAD_H + rows * Doc::TABLE_ROW_H + item_gap
+            })
+            .sum()
+    };
+    if !items.is_empty() {
+        let last_page = pages.len() - 1;
+        let last_has_prints = !pages[last_page].is_empty();
+        if last_has_prints {
+            let start = if last_page == 0 {
+                first_items_top
+            } else {
+                cont_items_top
+            };
+            let natural_top = start - block_height(&pages[last_page]) - 1.0;
+            let needed = 1.0 + doc.total_block_height(invoice, compact_total);
+            let fits = natural_top - needed >= bottom_limit;
+            if !fits {
+                // Never push one print to the next page for a pair, and never
+                // let the totals overlap the cards or footer. Only the total
+                // overview moves to its own page when there is truly no room.
+                pages.push(Vec::new());
+            }
+        }
     }
     let total_pages = pages.len().max(1);
     doc.total_pages = total_pages;
@@ -1318,7 +1352,7 @@ pub fn generate(
             let item = &items[item_index];
             y = doc.item_card(running_number, item, y);
             y = doc.item_table(item, y);
-            y -= 6.5;
+            y -= item_gap;
         }
 
         if page_index + 1 == total_pages {
@@ -1332,20 +1366,25 @@ pub fn generate(
             };
             // Keep the total overview at the foot of the last page. When the
             // prints reach that point, the overview simply follows them.
-            let anchor_top = 28.0 + doc.tail_reserve(invoice) + Doc::totals_height(invoice);
+            let anchor_top =
+                28.0 + doc.tail_reserve(invoice) + Doc::totals_height(invoice, compact_total);
             let top = if totals_only_page {
                 natural_top
             } else {
                 natural_top.min(anchor_top)
             };
-            let total_bottom = doc.total_overview(invoice, items, top);
+            let total_bottom = doc.total_overview(invoice, items, top, compact_total);
 
             // Payment details sit directly below the total. Bank details are
             // shown here only, so they are not repeated in the footer.
+            let total_gap = if compact_total { 2.5 } else { 4.0 };
             let payment_bottom = if profile.professional {
-                Some(doc.payment_details(invoice, total_bottom - 4.0))
+                Some(doc.payment_details(invoice, total_bottom - total_gap))
             } else {
-                doc.te_vergoeden(invoice, total_bottom - 5.0);
+                doc.te_vergoeden(
+                    invoice,
+                    total_bottom - if compact_total { 2.5 } else { 5.0 },
+                );
                 None
             };
 
@@ -1643,6 +1682,50 @@ mod preview_tests {
             inv.project_name = "Behuizing".to_string();
             let path = generate(&inv, &list, &out, Lang::Nl, &personal).unwrap();
             println!("personal-{suffix}: {}", path.display());
+        }
+    }
+
+    #[test]
+    fn render_pagination_matrix() {
+        let out = std::env::temp_dir().join("printbill-pdf-matrix");
+        let _ = std::fs::remove_dir_all(&out);
+        std::fs::create_dir_all(&out).unwrap();
+        let personal = PdfProfile::default();
+        let professional = professional_profile();
+        let modes = [
+            ("personal-en", Lang::En, &personal, false),
+            ("business-nl", Lang::Nl, &professional, true),
+            ("business-en", Lang::En, &professional, true),
+        ];
+        for (m, (suffix, lang, profile, is_business)) in modes.iter().enumerate() {
+            for count in 1..=6usize {
+                let list: Vec<InvoiceItem> = (0..count)
+                    .map(|index| {
+                        item(
+                            (index + 1) as i64,
+                            &format!("Part {:02}", index + 1),
+                            20.0 + index as f64,
+                            100,
+                        )
+                    })
+                    .collect();
+                let number = format!("PB-2026-{}{}", 3 + m, count);
+                let mut inv = sample_invoice(&number, count as i64, 555);
+                inv.material_cost_cents = 500;
+                inv.energy_cost_cents = 55;
+                inv.project_name = "Enclosure".to_string();
+                if *is_business {
+                    inv.customer_type = "private".to_string();
+                    inv.customer_first_name = "Alex".to_string();
+                    inv.customer_last_name = "Morgan".to_string();
+                    inv.customer_address = "12 Church Street".to_string();
+                    inv.customer_postal_code = "2000".to_string();
+                    inv.customer_city = "Antwerp".to_string();
+                    inv.customer_country = "Belgium".to_string();
+                }
+                let path = generate(&inv, &list, &out, *lang, profile).unwrap();
+                println!("matrix-{suffix}-{count}: {}", path.display());
+            }
         }
     }
 }

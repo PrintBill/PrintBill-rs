@@ -146,11 +146,108 @@ pub struct ReleaseAsset {
     pub download_url: String,
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct ReleaseNotes {
+    pub nl: Vec<String>,
+    pub en: Vec<String>,
+}
+
 #[derive(Clone, Debug)]
 pub struct ReleaseInfo {
     pub version: Version,
     pub release_url: String,
     pub asset: ReleaseAsset,
+    pub notes: ReleaseNotes,
+}
+
+impl ReleaseInfo {
+    /// Short release notes for the chosen interface language. Returns an empty
+    /// slice when the release has no usable bullet list; nothing is invented.
+    pub fn notes(&self, lang: Lang) -> &[String] {
+        match lang {
+            Lang::Nl => &self.notes.nl,
+            Lang::En => &self.notes.en,
+        }
+    }
+}
+
+fn clean_note_line(line: &str) -> String {
+    let mut text = line.trim().to_string();
+    while let Some(start) = text.find('[') {
+        let Some(mid) = text[start..].find("](") else { break };
+        let Some(end) = text[start + mid + 2..].find(')') else { break };
+        let label = text[start + 1..start + mid].to_string();
+        let from = start;
+        let to = start + mid + 2 + end + 1;
+        text.replace_range(from..to, &label);
+    }
+    for token in ["**", "__", "`"] {
+        text = text.replace(token, "");
+    }
+    let lower = text.to_lowercase();
+    if lower.contains("full changelog") || lower.contains("compare/") {
+        return String::new();
+    }
+    text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.chars().count() > 118 {
+        text = format!("{}...", text.chars().take(115).collect::<String>());
+    }
+    text
+}
+
+/// Read at most four short bullet points from a GitHub release body. A body
+/// may contain `## Nederlands` and `## English` sections; without sections the
+/// same bullets are used for both languages.
+fn parse_release_notes(body: &str) -> ReleaseNotes {
+    let mut notes = ReleaseNotes::default();
+    let mut generic: Vec<String> = Vec::new();
+    let mut section = 0u8; // 0 = generic, 1 = Dutch, 2 = English
+    let mut found_section = false;
+    for raw in body.lines() {
+        let line = raw.trim();
+        let lower = line.to_lowercase();
+        if lower.starts_with('#') {
+            if lower.contains("nederlands") || lower.contains("dutch") || lower.trim_start_matches('#').trim() == "nl" {
+                section = 1;
+                found_section = true;
+            } else if lower.contains("english") || lower.contains("engels") || lower.trim_start_matches('#').trim() == "en" {
+                section = 2;
+                found_section = true;
+            } else if section != 0 {
+                section = 0;
+            }
+            continue;
+        }
+        let bullet = line
+            .strip_prefix("- ")
+            .or_else(|| line.strip_prefix("* "))
+            .or_else(|| line.strip_prefix("\u{2022} "));
+        let Some(bullet) = bullet else { continue };
+        let text = clean_note_line(bullet);
+        if text.is_empty() {
+            continue;
+        }
+        let target = match section {
+            1 => &mut notes.nl,
+            2 => &mut notes.en,
+            _ => &mut generic,
+        };
+        if target.len() < 4 && !target.contains(&text) {
+            target.push(text);
+        }
+    }
+    if found_section {
+        if notes.nl.is_empty() {
+            notes.nl = generic.clone();
+        }
+        if notes.en.is_empty() {
+            notes.en = generic;
+        }
+    } else {
+        notes.nl = generic.clone();
+        notes.en = generic;
+    }
+    notes
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -358,6 +455,11 @@ pub fn evaluate_release(
             "GitHub gaf geen SHA-256-checksum voor de installer.",
         ));
     };
+    let notes = parse_release_notes(
+        json.get("body")
+            .and_then(|value| value.as_str())
+            .unwrap_or(""),
+    );
     Ok(Some(ReleaseInfo {
         version,
         release_url,
@@ -367,6 +469,7 @@ pub fn evaluate_release(
             sha256,
             download_url: download_url.to_string(),
         },
+        notes,
     }))
 }
 
@@ -1073,7 +1176,7 @@ impl App {
         };
 
         let screen = ctx.screen_rect();
-        let width = 480.0_f32.min((screen.width() - 32.0).max(300.0));
+        let width = 500.0_f32.min((screen.width() - 32.0).max(300.0));
         egui::Window::new(title)
             .id(egui::Id::new("printbill_updater_modal"))
             .title_bar(false)
@@ -1089,15 +1192,16 @@ impl App {
                 ui.set_max_width(width - 44.0);
                 ui.vertical(|ui| {
                     ui.horizontal(|ui| {
+                        let (rect, _) = ui.allocate_exact_size(Vec2::splat(38.0), egui::Sense::hover());
                         if let Some(texture) = &logo {
-                            ui.add(
-                                egui::Image::from_texture(texture)
-                                    .fit_to_exact_size(Vec2::splat(34.0)),
-                            );
+                            let image = egui::Image::new(egui::load::SizedTexture::new(
+                                texture.id(),
+                                rect.size(),
+                            ))
+                            .rounding(8.0);
+                            image.paint_at(ui, rect);
                         } else {
-                            let (rect, _) =
-                                ui.allocate_exact_size(Vec2::splat(34.0), egui::Sense::hover());
-                            ui.painter().rect_filled(rect, 9.0, pal.accent);
+                            ui.painter().rect_filled(rect, 8.0, pal.accent);
                             ui.painter().text(
                                 rect.center(),
                                 egui::Align2::CENTER_CENTER,
@@ -1106,20 +1210,25 @@ impl App {
                                 Color32::WHITE,
                             );
                         }
-                        ui.add_space(6.0);
+                        ui.add_space(8.0);
                         ui.vertical(|ui| {
                             ui.label(
+                                RichText::new(subtitle.to_uppercase())
+                                    .size(9.2)
+                                    .family(theme::bold())
+                                    .color(pal.accent_dark),
+                            );
+                            ui.label(
                                 RichText::new(title)
-                                    .size(17.0)
+                                    .size(18.5)
                                     .family(theme::bold())
                                     .color(pal.text),
                             );
-                            ui.label(RichText::new(subtitle).size(10.5).color(pal.muted));
                         });
                     });
-                    ui.add_space(10.0);
-                    theme::divider(ui, &pal);
                     ui.add_space(12.0);
+                    theme::divider(ui, &pal);
+                    ui.add_space(14.0);
 
                     match &modal {
                         UpdateModal::None => {}
@@ -1167,13 +1276,52 @@ impl App {
                             ui.add_space(10.0);
                             egui::Frame::none()
                                 .fill(pal.surface_alt)
-                                .rounding(10.0)
+                                .rounding(8.0)
+                                .stroke(egui::Stroke::new(1.0, theme::alpha(pal.border, 170)))
                                 .inner_margin(egui::Margin::symmetric(12.0, 10.0))
                                 .show(ui, |ui| {
                                     theme::kv(ui, &pal, lang.pick("Huidige versie", "Current version"), current);
                                     ui.add_space(4.0);
                                     theme::kv(ui, &pal, lang.pick("Nieuwe versie", "New version"), &version);
                                 });
+                            let notes: Vec<String> = info
+                                .as_ref()
+                                .map(|item| item.notes(lang).to_vec())
+                                .unwrap_or_default();
+                            if !notes.is_empty() {
+                                ui.add_space(12.0);
+                                theme::small_label(
+                                    ui,
+                                    &format!(
+                                        "{} {version}",
+                                        lang.pick("Nieuw in versie", "New in version")
+                                    ),
+                                    &pal,
+                                );
+                                ui.add_space(4.0);
+                                for note in notes.iter().take(4) {
+                                    ui.horizontal_top(|ui| {
+                                        let (rect, _) = ui.allocate_exact_size(
+                                            Vec2::new(14.0, 18.0),
+                                            egui::Sense::hover(),
+                                        );
+                                        ui.painter().circle_filled(
+                                            egui::pos2(rect.left() + 4.0, rect.center().y),
+                                            2.6,
+                                            pal.accent,
+                                        );
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(note)
+                                                    .size(12.2)
+                                                    .color(pal.text),
+                                            )
+                                            .wrap(),
+                                        );
+                                    });
+                                    ui.add_space(2.0);
+                                }
+                            }
                             ui.add_space(12.0);
                             ui.label(
                                 RichText::new(lang.pick(
@@ -1574,6 +1722,23 @@ mod tests {
     }
 
     #[test]
+    fn release_notes_are_short_bullets_per_language() {
+        let body = r####"{
+            "tag_name": "v1.4.0",
+            "name": "PrintBill 1.4.0",
+            "html_url": "https://github.com/PrintBill/PrintBill-rs/releases/tag/v1.4.0",
+            "body": "## Nederlands\n- **Nieuwe** interface\n- Releases met korte notities\n\n## English\n- **New** interface\n- Releases with short notes\n- [Details](https://example.com)\n",
+            "assets": [{GOOD_ASSET}]
+        }"####
+        .replace("{GOOD_ASSET}", &GOOD_ASSET.replace("1.3.0", "1.4.0"));
+        let parsed = evaluate_release(body.as_bytes(), &v("1.3.0")).unwrap().expect("update");
+        assert_eq!(parsed.notes.nl, vec!["Nieuwe interface", "Releases met korte notities"]);
+        assert_eq!(parsed.notes.en[2], "Details");
+        assert_eq!(parse_release_notes("No bullets here\nJust text").en.len(), 0);
+        assert_eq!(parse_release_notes("- one\n- two\n- three\n- four\n- five").en.len(), 4);
+    }
+
+    #[test]
     fn invalid_release_json_reports_api_error() {
         assert_eq!(evaluate_release(b"not json", &v("1.0.0")).unwrap_err().kind, Api);
     }
@@ -1624,6 +1789,7 @@ mod tests {
         let info = ReleaseInfo {
             version: v("1.3.0"),
             release_url: "https://github.com/PrintBill/PrintBill-rs/releases/tag/v1.3.0".to_string(),
+            notes: ReleaseNotes::default(),
             asset: ReleaseAsset {
                 name: "PrintBill-Setup-1.3.0.exe".to_string(),
                 size: 1234,
@@ -1645,6 +1811,7 @@ mod tests {
         let info = ReleaseInfo {
             version: v("9.9.9"),
             release_url: "https://github.com/PrintBill/PrintBill-rs/releases/tag/v9.9.9".to_string(),
+            notes: ReleaseNotes::default(),
             asset: ReleaseAsset {
                 name: "PrintBill-Setup-9.9.9.exe".to_string(),
                 size: 1234,

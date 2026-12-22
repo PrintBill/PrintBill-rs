@@ -38,16 +38,26 @@ fn modal(
             ui.set_width(width - 44.0);
             ui.set_max_width(width - 44.0);
             ui.vertical(|ui| {
-                ui.label(
-                    RichText::new(title)
-                        .size(18.0)
-                        .family(theme::bold())
-                        .color(pal.text),
-                );
-                ui.label(RichText::new(subtitle).size(10.8).color(pal.muted));
-                ui.add_space(10.0);
-                theme::divider(ui, pal);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 11.0;
+                    let (bar, _) = ui.allocate_exact_size(Vec2::new(3.0, 38.0), Sense::hover());
+                    ui.painter().rect_filled(bar, 1.5, pal.accent);
+                    ui.vertical(|ui| {
+                        ui.label(
+                            RichText::new(title)
+                                .size(20.0)
+                                .family(theme::bold())
+                                .color(pal.text),
+                        );
+                        ui.add(
+                            egui::Label::new(RichText::new(subtitle).size(11.5).color(pal.muted))
+                                .wrap(),
+                        );
+                    });
+                });
                 ui.add_space(12.0);
+                theme::divider(ui, pal);
+                ui.add_space(14.0);
                 egui::ScrollArea::vertical()
                     .id_salt(("modal_body", title))
                     .max_height(max_body)
@@ -299,10 +309,11 @@ impl App {
             .to_string()
         };
         let mut local_delete = false;
+        let editor_scroll_h = (ctx.screen_rect().height() - 360.0).clamp(220.0, 540.0);
         modal(ctx, &pal, &title, &subtitle, 920.0, |ui| {
             egui::ScrollArea::vertical()
                 .id_salt("print_editor_scroll")
-                .max_height(430.0)
+                .max_height(editor_scroll_h)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
@@ -1152,6 +1163,13 @@ impl App {
                     .max(240.0)
                     .min((avail - gap - 240.0).max(240.0));
                 let right_w = (avail - gap - left_w).max(220.0);
+                let wizard_scroll_h = (ctx.screen_rect().height() - 330.0).clamp(220.0, 500.0);
+                egui::ScrollArea::vertical()
+                    .id_salt("wizard_compose_scroll")
+                    .max_height(wizard_scroll_h)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                ui.set_width(avail);
                 ui.horizontal_top(|ui| {
                     ui.allocate_ui_with_layout(
                         Vec2::new(left_w, 0.0),
@@ -1286,6 +1304,7 @@ impl App {
                         }
                     });
                 });
+                    });
 
                 let chosen: Vec<crate::models::PrintJob> = wizard
                     .candidates

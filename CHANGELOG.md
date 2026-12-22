@@ -6,6 +6,42 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-22
+
+### Changed
+
+- **Complete interface redesign.** New dark ink sidebar with the PrintBill logo,
+  warm paper background, shared typography and components, and one consistent
+  visual language across every page and dialog.
+- **Dashboard rebuilt as one coherent overview.** Four balanced figures on a
+  single surface, a compact cost chart with integrated quick-action tiles,
+  larger recent-print cards and clearer typographic hierarchy.
+- **Print history and print editing.** Filter bar, responsive rows, contextual
+  action strip instead of the three-dot menu, larger previews, and a scrollable
+  edit dialog whose live totals stay visible.
+- **Import flow clarified.** The action is named "Import sliced 3MF" / "Gesliced
+  3MF importeren" and explains that only sliced `.3mf` and `.gcode.3mf` files
+  from Bambu Studio or OrcaSlicer are supported.
+- **Projects, filaments, statements and settings** now use the same cards,
+  tables, status labels, spacing and responsive layouts.
+- **Settings and Update Center.** Category navigation, cleaner folder rows,
+  compact sidebar footer on small windows, and a redesigned Update Center.
+- **Update popup release notes.** Short bullets are read from the GitHub release
+  body in Dutch and English; no notes are invented when they are missing.
+- **Statement wizard** fits smaller windows with a scrollable form and a fixed
+  summary bar.
+
+### Fixed
+
+- **Statement PDF pagination.** At most two print cards per page, unchanged card
+  sizes. Personal statements fit 1 or 2 prints with the total overview on page
+  1; 3 and 5 prints put the last print with the total; 4 and 6 prints give the
+  total overview its own final page. When full Business details leave too
+  little space for two prints and the total block, the two prints stay together
+  on page 1 and the total overview moves to page 2 without overlap.
+- Folder rows no longer widen settings cards or clip buttons in English.
+- Sidebar footer no longer overlaps navigation on shorter windows.
+
 ## [1.3.1] - 2026-12-21
 
 ### Changed

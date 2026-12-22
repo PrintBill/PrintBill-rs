@@ -85,7 +85,7 @@ choose to install it.
 ## Install
 
 1. Open the [latest release](https://github.com/PrintBill/PrintBill-rs/releases/latest).
-2. Download `PrintBill-Setup-1.3.1.exe`.
+2. Download `PrintBill-Setup-1.4.0.exe`.
 3. Start the installer. The default program folder is
    `C:\Program Files\PrintBill`.
 4. Finish the installation and start PrintBill.
@@ -129,7 +129,7 @@ target\release\printbill.exe
 ```
 
 The executable is `target\release\printbill.exe`. The icon and the version
-information (1.3.1.0) are added by `build.rs` and come from the Cargo version.
+information (1.4.0.0) are added by `build.rs` and come from the Cargo version.
 
 For a separate test folder:
 
@@ -159,7 +159,7 @@ installer\build_installer.bat
 
 It builds the release executable, copies only the program and licence files to
 `dist\PrintBillRust`, and compiles `installer\PrintBill.iss` with Inno Setup 6.
-The result is `dist\PrintBill-Setup-1.3.1.exe`.
+The result is `dist\PrintBill-Setup-1.4.0.exe`.
 
 The build fails if a database file or a `Database` folder is found in the
 staging folder, so test data cannot end up in a public installer.
@@ -181,7 +181,7 @@ new version available to all users:
 2. Build the installer. The asset name must be
    `PrintBill-Setup-<version>.exe`.
 3. Create a published (not draft, not pre-release) GitHub release. The
-   existing workflow uses tag `v1`; semantic tags such as `v1.3.1` also work.
+   existing workflow uses tag `v1`; semantic tags such as `v1.4.0` also work.
    Upload the installer as an asset.
 
 GitHub adds a `sha256:` digest to the uploaded asset. PrintBill reads that digest
@@ -272,4 +272,4 @@ Designed and built by the PrintBill contributors.
 - Fonts: DejaVu Sans.
 - Logo: PrintBill.
 
-Version: **1.3.1**
+Version: **1.4.0**
