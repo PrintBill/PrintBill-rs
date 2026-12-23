@@ -6,6 +6,93 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-23
+
+### Added
+
+- **Delete electricity and printer profiles:** clear delete buttons with a
+  confirmation dialog. A profile linked to printers can be archived safely; a
+  printer can be removed without losing the cost snapshot of existing prints.
+- **Payment status per statement:** open, partially paid, paid or cancelled,
+  shown as calm status badges in the statements list. The payment dialog stores
+  the paid amount and paid date separately from the PDF.
+- **Units per quote and order line:** piece, gram, kilogram, millilitre, litre,
+  metre, centimetre and hour, shown in the editor, detail view and quote PDF.
+  Existing lines default to piece.
+- **Add a client from the quote and order dropdown:** opens the existing client
+  dialog, keeps the current lines and selects the new client immediately.
+- **Safe client removal:** clients without documents can be deleted; clients
+  linked to quotes, orders or statements can be archived and stay visible on
+  existing documents.
+- **Visual filament colours:** colour swatches with colour names in the filament
+  manager, reports, PDFs, print details and cost overview. CSV export keeps the
+  colour code as text.
+
+### Changed
+
+- The statement wizard button is now **Rond af** / **Settle** and no longer
+  marks the statement as paid. Payment status is managed on the Statements page.
+- PrintFarm has simple printer management of its own: view, add and delete
+  printers without leaving the page. Extensive settings stay in Settings.
+- Quote and order line editors use consistent field height, spacing and input
+  frames.
+- The wizard summary no longer squeezes the VAT label vertically, and shows
+  errors from the final step in the dialog.
+- Database schema v10 adds columns only; existing statements, quotes and orders
+  keep their data and open statements keep their open status.
+
+### Fixed
+
+- Buttons no longer stop responding when an invisible modal or toast layer is
+  left behind. Toasts are painted on a non-interactive layer and cannot block
+  clicks elsewhere on screen.
+- The Dutch interface no longer shows the English toast `Payment status saved`
+  or other fallback texts; all new and changed texts use the central
+  translation table with Dutch, English, French, German and Spanish entries.
+- The statement wizard layout and the dark theme details on changed pages were
+  corrected.
+- The print farm history header no longer repeats the printer name when it is
+  the same as the brand and model.
+
+## [1.5.0] - 2026-12-22
+
+### Added
+
+- **Multiple currencies:** EUR, USD, GBP, CHF and CAD. All amounts stay stored
+  in cents; changing the currency changes formatting only and never invents an
+  exchange rate.
+- **Five interface languages:** Dutch, English, French, German and Spanish via
+  one central translation table, including dialogs, validation and error
+  messages. PDF statements have their own language setting.
+- **Complete Filament Manager:** filament roll statuses, purchase history with
+  average purchase price, automatic stock deduction through an idempotent
+  ledger, manual stock corrections, low stock warnings, usage per material and
+  colour, stock value and recent purchases.
+- **Electricity profiles and multiple printers:** profiles with a rate per kWh,
+  printers with their own power, profile and machine rate, print history and
+  usage statistics per printer. Existing prints keep their cost snapshot.
+- **Year overview, usage reports and cost forecast:** yearly totals, monthly
+  evolution, comparison with last year, usage per material, colour and printer,
+  forecast based on completed months with an explicit uncertainty note, plus
+  PDF and CSV export.
+- **Custom cost items (Personal):** glue, tape, packaging and other costs that
+  can be linked to a print or project and are included in totals and reports.
+- **PrintBill Business:** client archive with history, quotes with PDF export
+  and conversion to orders, orders with status and deadlines, conversion to a
+  statement, payment status (open, partial, paid), due dates and overdue
+  detection, profit per order/client/period, flexible VAT settings with excl./
+  incl. amounts, financial reports and a print farm overview.
+- **Redesigned dark theme:** dark-specific palette, readable text, borders,
+  inputs, dropdowns, dialogs, tables, charts and active navigation while the
+  light theme stays unchanged.
+
+### Changed
+
+- Saving new rates no longer recalculates open prints automatically; existing
+  prints keep their calculated costs. Manual recalculation stays available
+  under Settings > Maintenance.
+- Database schema v9 adds tables and columns only, so existing data is kept.
+
 ## [1.4.0] - 2026-12-22
 
 ### Changed

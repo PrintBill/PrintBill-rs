@@ -27,6 +27,8 @@ pub enum Page {
     Projects,
     Filaments,
     Invoices,
+    Reports,
+    Business,
     Settings,
 }
 
@@ -39,6 +41,8 @@ impl Page {
             Page::Projects => lang.pick("Projecten", "Projects"),
             Page::Filaments => lang.pick("Filamenten", "Filaments"),
             Page::Invoices => lang.pick("Afrekeningen", "Statements"),
+            Page::Reports => lang.pick("Rapporten", "Reports"),
+            Page::Business => lang.pick("Zakelijk", "Business"),
             Page::Settings => lang.pick("Instellingen", "Settings"),
         }
     }
@@ -50,6 +54,8 @@ impl Page {
             "projects" => Page::Projects,
             "filaments" => Page::Filaments,
             "invoices" => Page::Invoices,
+            "reports" => Page::Reports,
+            "business" => Page::Business,
             "settings" => Page::Settings,
             _ => Page::Dashboard,
         }
@@ -63,6 +69,8 @@ impl Page {
             Page::Projects => lang.pick("Prints groeperen per project of opdracht", "Group prints per project"),
             Page::Filaments => lang.pick("Voorraad, kleuren en prijzen per kilogram", "Stock, colours and price per kilogram"),
             Page::Invoices => lang.pick("Afgerekende kosten en PDF-documenten", "Settled costs and PDF documents"),
+            Page::Reports => lang.pick("Jaaroverzicht, verbruik, voorspelling en financiën", "Year overview, usage, forecast and finance"),
+            Page::Business => lang.pick("Klanten, offertes, orders en printfarm", "Clients, quotes, orders and print farm"),
             Page::Settings => lang.pick("Tarieven, mappen en weergave", "Rates, folders and appearance"),
         }
     }
@@ -138,6 +146,10 @@ pub struct Wizard {
     pub project_id: Option<i64>,
     pub notes: String,
     pub layout: String,
+    pub pdf_language: String,
+    pub vat_rate_bp: i64,
+    pub vat_inclusive: bool,
+    pub client_id: Option<i64>,
     pub step: u8,
     pub pending: Option<PendingInvoice>,
     pub error: Option<String>,
@@ -149,7 +161,22 @@ pub enum ConfirmAction {
     DeleteFilament(i64),
     DeleteProject(i64),
     DeleteInvoice(i64),
+    DeleteCustomCost(i64),
+    DeleteQuote(i64),
+    DeleteOrder(i64),
+    DeleteElectricityProfile(i64),
+    ArchiveElectricityProfile(i64),
+    DeletePrinter(i64),
+    DeleteClient(i64),
     ResetDatabase,
+}
+
+/// Which editor opened the shared client dialog, so a saved client can be
+/// selected immediately in that quote or order.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ClientReturn {
+    Quote,
+    Order,
 }
 
 pub struct Thumbs {
@@ -239,6 +266,33 @@ pub struct App {
     pub first_run: bool,
     pub updater: UpdaterState,
     pub settings_category: usize,
+    pub filament_tab: usize,
+    pub purchase_selected: Option<i64>,
+    pub client_search: String,
+    pub report_tab: usize,
+    pub report_year: i32,
+    pub business_tab: usize,
+    pub purchases: Vec<FilamentPurchase>,
+    pub energy_profiles: Vec<ElectricityProfile>,
+    pub printers: Vec<Printer>,
+    pub custom_costs: Vec<CustomCost>,
+    pub clients: Vec<Client>,
+    pub quotes: Vec<Quote>,
+    pub orders: Vec<Order>,
+    pub purchase_editor: Option<FilamentPurchase>,
+    pub energy_editor: Option<ElectricityProfile>,
+    pub printer_editor: Option<Printer>,
+    pub cost_editor: Option<CustomCost>,
+    pub client_editor: Option<Client>,
+    pub quote_editor: Option<Quote>,
+    pub order_editor: Option<Order>,
+    pub payment_editor: Option<Invoice>,
+    pub client_return: Option<ClientReturn>,
+    pub editor_error: Option<String>,
+    pub selected_client: Option<i64>,
+    pub selected_quote: Option<i64>,
+    pub selected_order: Option<i64>,
+    pub ui_modal_mask: u32,
 }
 
 impl App {
@@ -252,6 +306,8 @@ impl App {
         let first_run = !db.all_settings().contains_key("setting.first_run_done");
         let mut settings = AppSettings::defaults(&paths);
         settings.load(&db);
+        let startup_currency = settings.currency();
+        let _ = db.ensure_energy_defaults(&settings);
         let lang = Lang::from_code(&settings.ui_language);
         let pal = Palette::new(&settings.ui_accent, settings.dark_mode());
         theme::apply_style(&cc.egui_ctx, &pal);
@@ -305,7 +361,35 @@ impl App {
             first_run,
             updater: UpdaterState::new(),
             settings_category: 0,
+            filament_tab: 0,
+            purchase_selected: None,
+            client_search: String::new(),
+            report_tab: 0,
+            report_year: chrono::Datelike::year(&chrono::Local::now()),
+            business_tab: 0,
+            purchases: Vec::new(),
+            energy_profiles: Vec::new(),
+            printers: Vec::new(),
+            custom_costs: Vec::new(),
+            clients: Vec::new(),
+            quotes: Vec::new(),
+            orders: Vec::new(),
+            purchase_editor: None,
+            energy_editor: None,
+            printer_editor: None,
+            cost_editor: None,
+            client_editor: None,
+            quote_editor: None,
+            order_editor: None,
+            payment_editor: None,
+            client_return: None,
+            editor_error: None,
+            selected_client: None,
+            selected_quote: None,
+            selected_order: None,
+            ui_modal_mask: 0,
         };
+        format::set_context(lang, startup_currency);
         app.reload();
         if app.page == Page::Invoices {
             app.invoice_open = app
@@ -339,21 +423,19 @@ impl App {
     }
 
     pub fn duration_text(&self, seconds: i64) -> String {
-        match self.lang {
-            Lang::Nl => format::duration(seconds),
-            Lang::En => format::duration_en(seconds),
-        }
+        format::duration_for(seconds, self.lang)
     }
 
     pub fn status_label(&self, status: &str) -> &'static str {
-        match self.lang {
-            Lang::Nl => status_label(status),
-            Lang::En => status_label_en(status),
-        }
+        crate::i18n::status_text(self.lang, status)
     }
 
     pub fn toast(&mut self, text: impl Into<String>, kind: ToastKind) {
-        self.toasts.push(Toast { text: text.into(), kind, at: Instant::now() });
+        let mut text = text.into();
+        if matches!(kind, ToastKind::Error) {
+            text = crate::i18n::error_text(&text, self.lang);
+        }
+        self.toasts.push(Toast { text, kind, at: Instant::now() });
         if self.toasts.len() > 4 {
             self.toasts.remove(0);
         }
@@ -369,6 +451,7 @@ impl App {
         self.open_count = self.db.open_print_count();
         self.recent_prints = self.db.list_prints(&PrintFilters { limit: Some(5), ..Default::default() });
         self.months = self.db.costs_by_month(6);
+        self.reload_extended();
         if let Some(open) = self.invoice_open.as_ref().and_then(|inv| inv.id) {
             self.invoice_open = self.db.get_invoice(open);
         }
@@ -451,6 +534,12 @@ impl App {
         if draft.backup_folder.trim().is_empty() {
             draft.backup_folder = self.paths.backups().display().to_string();
         }
+        if draft.pdf_language.trim().is_empty() {
+            draft.pdf_language = draft.ui_language.clone();
+        }
+        if draft.currency_code.trim().is_empty() {
+            draft.currency_code = "EUR".to_string();
+        }
         match draft.save(&self.db) {
             Ok(()) => {
                 self.settings = draft.clone();
@@ -458,11 +547,11 @@ impl App {
                 self.lang = Lang::from_code(&self.settings.ui_language);
                 self.pal = Palette::new(&self.settings.ui_accent, self.settings.dark_mode());
                 self.style_dirty = true;
-                let count = self.recalculate_open_prints();
-                self.settings_message = Some(match self.lang {
-                    Lang::Nl => format!("Instellingen opgeslagen. {count} open prints herberekend."),
-                    Lang::En => format!("Settings saved. {count} open prints recalculated."),
-                });
+                format::set_context(self.lang, self.settings.currency());
+                self.settings_message = Some(self.lang.pick(
+                    "Instellingen opgeslagen. Bestaande prints behouden hun berekende kosten.",
+                    "Settings saved. Existing prints keep their calculated costs.",
+                ).to_string());
                 self.toast(
                     self.lang.pick("Instellingen opgeslagen", "Settings saved"),
                     ToastKind::Success,
@@ -526,9 +615,13 @@ impl App {
 
     pub fn save_print_editor(&mut self) {
         let Some(mut editor) = self.editor.take() else { return };
-        calc::recalculate_job(&mut editor.job, &self.settings.cost_settings());
+        let cost_settings = self.cost_settings_for_job(&editor.job);
+        calc::recalculate_job(&mut editor.job, &cost_settings);
         match self.db.save_print(&editor.job, &editor.job.filaments) {
             Ok(()) => {
+                if let Some(id) = editor.job.id {
+                    let _ = self.db.refresh_print_custom_cost(Some(id));
+                }
                 let name = editor.job.name.clone();
                 self.toast(
                     format!("{}: {name}", self.t("Print opgeslagen", "Print saved")),
@@ -550,6 +643,9 @@ impl App {
                 material: "PLA".to_string(),
                 color_hex: "#3B82F6".to_string(),
                 roll_weight_g: 1000.0,
+                remaining_g: Some(1000.0),
+                status: "active".to_string(),
+                purchase_date: format::today_iso(),
                 ..Default::default()
             },
         };
@@ -583,6 +679,22 @@ impl App {
         match result {
             Ok(()) => {
                 let profile_id = editor.profile.id;
+                if editor.is_new && editor.profile.purchase_price_cents > 0 && editor.profile.roll_weight_g > 0.0 {
+                    if let Some(id) = profile_id {
+                        let _ = self.db.add_filament_purchase(&FilamentPurchase {
+                            profile_id: Some(id),
+                            purchase_date: editor.profile.purchase_date.clone(),
+                            brand: editor.profile.brand.clone(),
+                            name: editor.profile.name.clone(),
+                            material: editor.profile.material.clone(),
+                            color_hex: editor.profile.color_hex.clone(),
+                            price_cents: editor.profile.purchase_price_cents,
+                            quantity_g: editor.profile.roll_weight_g,
+                            rolls: 1,
+                            ..Default::default()
+                        });
+                    }
+                }
                 let profile = profile_id.and_then(|id| self.db.get_filament(id)).unwrap_or(editor.profile);
                 let changed = self.apply_profile_price(&profile);
                 self.toast(
@@ -591,7 +703,7 @@ impl App {
                         self.t("Filament opgeslagen.", "Filament saved."),
                         profile.display_name(),
                         if changed > 0 {
-                            format!(" - {changed} {} bijgewerkt", self.t("prints", "prints"))
+                            format!(" - {} {}", changed, self.t("prints bijgewerkt", "prints updated"))
                         } else {
                             String::new()
                         }
@@ -685,6 +797,14 @@ impl App {
             ToastKind::Warning
         };
         self.toast(parts.join(", "), kind);
+        let low = self.db.low_stock_filaments(self.settings.low_stock_g);
+        if !low.is_empty() {
+            let names: Vec<String> = low.iter().take(3).map(|p| p.display_name()).collect();
+            self.toast(
+                format!("{}: {}", self.t("Lage voorraad", "Low stock"), names.join(", ")),
+                ToastKind::Warning,
+            );
+        }
         if let Some(first_error) = outcomes.iter().find(|o| o.status == "error") {
             self.toast(first_error.message.clone(), ToastKind::Error);
         }
@@ -741,30 +861,37 @@ impl App {
 
     pub fn save_filament_prompt(&mut self) {
         let Some(mut prompt) = self.filament_prompt.take() else { return };
+        if prompt.rows.is_empty() {
+            self.filament_prompt = None;
+            return;
+        }
+        if prompt.rows.iter().any(|row| row.price_per_kg_euro <= 0.0) {
+            prompt.error = Some(
+                self.t(
+                    "Vul een prijs in voor elk filament of klik op Overslaan.",
+                    "Enter a price for each filament or skip it.",
+                )
+                .to_string(),
+            );
+            self.filament_prompt = Some(prompt);
+            return;
+        }
         let mut saved: Vec<FilamentProfile> = Vec::new();
+        let mut errors: Vec<String> = Vec::new();
         for row in prompt.rows.iter_mut() {
-            if row.price_per_kg_euro <= 0.0 {
-                continue;
-            }
             let mut profile = row.profile.clone();
             profile.roll_weight_g = row.roll_weight_g.max(1.0);
             profile.purchase_price_cents =
                 (row.price_per_kg_euro * profile.roll_weight_g / 10.0).round() as i64;
             profile.price_set = profile.purchase_price_cents > 0;
-            if profile.price_set {
-                match self.db.update_filament(&profile) {
-                    Ok(()) => saved.push(profile),
-                    Err(error) => prompt.error = Some(error),
-                }
+            profile.auto_created = false;
+            match self.db.update_filament(&profile) {
+                Ok(()) => saved.push(profile),
+                Err(error) => errors.push(crate::i18n::error_text(&error, self.lang)),
             }
         }
-        if saved.is_empty() {
-            if prompt.error.is_none() {
-                prompt.error = Some(
-                    self.t("Vul minstens één prijs in.", "Enter at least one price.")
-                        .to_string(),
-                );
-            }
+        if !errors.is_empty() {
+            prompt.error = Some(errors.join(" "));
             self.filament_prompt = Some(prompt);
             return;
         }
@@ -884,6 +1011,10 @@ impl App {
             project_id: None,
             notes: self.settings.invoice_note.clone(),
             layout: "multi_page".to_string(),
+            pdf_language: self.settings.pdf_language.clone(),
+            vat_rate_bp: self.settings.vat_rate_bp,
+            vat_inclusive: self.settings.vat_inclusive_default,
+            client_id: None,
             step: 0,
             pending: None,
             error: None,
@@ -988,6 +1119,15 @@ impl App {
             include_extra: wizard.include_extra,
             notes: wizard.notes.clone(),
             status: "definitief".to_string(),
+            payment_status: "open".to_string(),
+            amount_paid_cents: 0,
+            due_date: chrono::Local::now().date_naive().checked_add_days(chrono::Days::new(14)).map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default(),
+            paid_date: String::new(),
+            vat_rate_bp: if self.settings.is_professional() { wizard.vat_rate_bp } else { 0 },
+            vat_inclusive: wizard.vat_inclusive,
+            language: wizard.pdf_language.clone(),
+            currency_code: self.settings.currency_code.clone(),
+            client_id: wizard.client_id,
             ..Default::default()
         };
         let export_dir = PathBuf::from(if self.settings.export_folder.trim().is_empty() {
@@ -995,7 +1135,8 @@ impl App {
         } else {
             self.settings.export_folder.clone()
         });
-        match pdf::generate(&invoice, &items, &export_dir, self.lang, &self.settings.pdf_profile()) {
+        let pdf_lang = Lang::from_code(&wizard.pdf_language);
+        match pdf::generate(&invoice, &items, &export_dir, pdf_lang, &self.settings.pdf_profile()) {
             Ok(path) => {
                 let print_ids: Vec<i64> = prints.iter().filter_map(|job| job.id).collect();
                 wizard.pending = Some(PendingInvoice { invoice, items, print_ids, pdf_path: path });
@@ -1028,6 +1169,7 @@ impl App {
                 self.reload();
             }
             Err(error) => {
+                self.paths.log_line(&format!("wizard: settle failed: {error}"));
                 wizard.pending = Some(pending);
                 wizard.error = Some(error);
             }
@@ -1039,7 +1181,14 @@ impl App {
         let export_dir = PathBuf::from(&self.settings.export_folder);
         let items = invoice.items.clone();
         let mut updated = invoice.clone();
-        match pdf::generate(&updated, &items, &export_dir, self.lang, &self.settings.pdf_profile()) {
+        if updated.language.trim().is_empty() {
+            updated.language = self.settings.pdf_language.clone();
+        }
+        if updated.currency_code.trim().is_empty() {
+            updated.currency_code = self.settings.currency_code.clone();
+        }
+        let lang = Lang::from_code(&updated.language);
+        match pdf::generate(&updated, &items, &export_dir, lang, &self.settings.pdf_profile()) {
             Ok(path) => {
                 match self.db.update_invoice(&updated, &items, &path.display().to_string()) {
                     Ok(()) => {
@@ -1059,7 +1208,14 @@ impl App {
         let Some(mut invoice) = self.invoice_edit.take() else { return };
         let items = self.db.invoice_items(invoice.id.unwrap_or(0));
         let export_dir = PathBuf::from(&self.settings.export_folder);
-        match pdf::generate(&invoice, &items, &export_dir, self.lang, &self.settings.pdf_profile()) {
+        if invoice.language.trim().is_empty() {
+            invoice.language = self.settings.pdf_language.clone();
+        }
+        if invoice.currency_code.trim().is_empty() {
+            invoice.currency_code = self.settings.currency_code.clone();
+        }
+        let lang = Lang::from_code(&invoice.language);
+        match pdf::generate(&invoice, &items, &export_dir, lang, &self.settings.pdf_profile()) {
             Ok(path) => match self.db.update_invoice(&invoice, &items, &path.display().to_string()) {
                 Ok(()) => {
                     invoice.pdf_path = path.display().to_string();
@@ -1108,14 +1264,105 @@ impl App {
                 }
                 Err(error) => self.toast(error, ToastKind::Error),
             },
+            ConfirmAction::DeleteCustomCost(id) => match self.db.delete_custom_cost(id) {
+                Ok(()) => {
+                    self.toast(self.t("Kostenpost verwijderd", "Cost item deleted"), ToastKind::Success);
+                    self.reload();
+                }
+                Err(error) => self.toast(error, ToastKind::Error),
+            },
+            ConfirmAction::DeleteQuote(id) => match self.db.delete_quote(id) {
+                Ok(()) => {
+                    self.toast(self.t("Offerte verwijderd", "Quote deleted"), ToastKind::Success);
+                    self.selected_quote = None;
+                    self.reload();
+                }
+                Err(error) => self.toast(error, ToastKind::Error),
+            },
+            ConfirmAction::DeleteOrder(id) => match self.db.delete_order(id) {
+                Ok(()) => {
+                    self.toast(self.t("Order verwijderd", "Order deleted"), ToastKind::Success);
+                    self.selected_order = None;
+                    self.reload();
+                }
+                Err(error) => self.toast(error, ToastKind::Error),
+            },
             ConfirmAction::DeleteInvoice(id) => match self.db.delete_invoice(id, true) {
                 Ok(()) => {
                     self.invoice_open = None;
+                    if self.payment_editor.as_ref().and_then(|invoice| invoice.id) == Some(id) {
+                        self.payment_editor = None;
+                    }
                     self.toast(self.t("Afrekening verwijderd, prints staan weer open", "Statement deleted, prints are open again"), ToastKind::Success);
                     self.reload();
                 }
                 Err(error) => self.toast(error, ToastKind::Error),
             },
+            ConfirmAction::DeleteElectricityProfile(id) => {
+                let linked = self.db.electricity_profile_printers(id);
+                if linked.is_empty() {
+                    match self.db.delete_electricity_profile(id) {
+                        Ok(()) => {
+                            self.toast(self.lang.tr("Electricity profile deleted"), ToastKind::Success);
+                            self.reload();
+                        }
+                        Err(error) => self.toast(error, ToastKind::Error),
+                    }
+                } else {
+                    match self.db.archive_electricity_profile(id, true) {
+                        Ok(()) => {
+                            self.toast(self.lang.tr("Electricity profile archived"), ToastKind::Success);
+                            self.reload();
+                        }
+                        Err(error) => self.toast(error, ToastKind::Error),
+                    }
+                }
+            }
+            ConfirmAction::ArchiveElectricityProfile(id) => {
+                match self.db.archive_electricity_profile(id, true) {
+                    Ok(()) => {
+                        self.toast(self.lang.tr("Electricity profile archived"), ToastKind::Success);
+                        self.reload();
+                    }
+                    Err(error) => self.toast(error, ToastKind::Error),
+                }
+            }
+            ConfirmAction::DeletePrinter(id) => match self.db.delete_printer(id) {
+                Ok(()) => {
+                    if self.settings_draft.default_printer_id == Some(id) {
+                        self.settings_draft.default_printer_id = None;
+                    }
+                    if self.settings.default_printer_id == Some(id) {
+                        self.settings.default_printer_id = None;
+                    }
+                    self.toast(self.lang.tr("Printer deleted"), ToastKind::Success);
+                    self.reload();
+                }
+                Err(error) => self.toast(error, ToastKind::Error),
+            },
+            ConfirmAction::DeleteClient(id) => {
+                let (quotes, orders, invoices) = self.db.client_links(id);
+                if quotes + orders + invoices > 0 {
+                    match self.db.set_client_archived(id, true) {
+                        Ok(()) => {
+                            self.toast(self.lang.tr("Client archived"), ToastKind::Success);
+                            self.reload();
+                        }
+                        Err(error) => self.toast(error, ToastKind::Error),
+                    }
+                } else {
+                    match self.db.delete_client(id) {
+                        Ok(()) => {
+                            if self.selected_client == Some(id) {
+                                self.selected_client = None;
+                            }
+                            self.toast(self.lang.tr("Client deleted"), ToastKind::Success);
+                            self.reload();
+                        }
+                        Err(error) => self.toast(error, ToastKind::Error),
+                    }
+                }
+            }
             ConfirmAction::ResetDatabase => match self.db.reset_all() {
                 Ok(()) => {
                     self.settings = AppSettings::defaults(&self.paths);
@@ -1132,11 +1379,21 @@ impl App {
                     self.project_editor = None;
                     self.filament_prompt = None;
                     self.wizard = None;
+                    self.confirm = None;
+                    self.payment_editor = None;
+                    self.quote_editor = None;
+                    self.order_editor = None;
+                    self.client_editor = None;
+                    self.client_return = None;
+                    self.purchase_editor = None;
+                    self.energy_editor = None;
+                    self.printer_editor = None;
+                    self.cost_editor = None;
+                    self.selected_client = None;
+                    self.selected_quote = None;
+                    self.selected_order = None;
                     self.integrity = None;
-                    self.settings_message = Some(match self.lang {
-                        Lang::Nl => "Database gewist. Alle gegevens en instellingen zijn terug naar de beginwaarden.".to_string(),
-                        Lang::En => "Database wiped. All data and settings are back to their defaults.".to_string(),
-                    });
+                    self.settings_message = Some(self.lang.tr("Database wiped. All data and settings are back to their defaults.").to_string());
                     self.paths.log_line("reset database: success");
                     self.toast(
                         self.t("Database gewist", "Database wiped"),
@@ -1355,15 +1612,19 @@ impl App {
                 ui.add_space(20.0);
 
                 let open_count = self.open_count;
-                let items = [
+                let mut items: Vec<(Page, theme::Icon, &str, Option<i64>)> = vec![
                     (Page::Dashboard, theme::Icon::Dashboard, self.t("Overzicht", "Overview"), None),
                     (Page::Prints, theme::Icon::Prints, self.t("Printgeschiedenis", "Print history"), Some(open_count)),
                     (Page::Import, theme::Icon::Import, self.t("Importeren", "Import"), None),
                     (Page::Projects, theme::Icon::Projects, self.t("Projecten", "Projects"), None),
                     (Page::Filaments, theme::Icon::Filament, self.t("Filamenten", "Filaments"), None),
                     (Page::Invoices, theme::Icon::Invoices, self.t("Afrekeningen", "Statements"), Some(self.invoices.len() as i64)),
-                    (Page::Settings, theme::Icon::Settings, self.t("Instellingen", "Settings"), None),
+                    (Page::Reports, theme::Icon::Chart, self.t("Rapporten", "Reports"), None),
                 ];
+                if self.settings.is_professional() {
+                    items.push((Page::Business, theme::Icon::Business, self.t("Zakelijk", "Business"), None));
+                }
+                items.push((Page::Settings, theme::Icon::Settings, self.t("Instellingen", "Settings"), None));
                 for (page, icon, label, badge) in items {
                     if theme::nav_item(ui, &pal, icon, label, self.page == page, badge).clicked() {
                         self.page = page;
@@ -1374,8 +1635,11 @@ impl App {
                         if page == Page::Invoices {
                             self.invoice_open = None;
                         }
+                        if page == Page::Reports {
+                            self.report_year = chrono::Datelike::year(&chrono::Local::now());
+                        }
                     }
-                    ui.add_space(2.0);
+                    ui.add_space(1.0);
                 }
 
                 let footer_starts = ui.cursor().top();
@@ -1442,53 +1706,80 @@ impl App {
             });
     }
 
+    /// Toasts are painted directly on a dedicated overlay layer without any
+    /// egui widgets. Hover-only labels and frames in a foreground Area were
+    /// registered in egui's hit test, so a toast could keep clicks away from
+    /// controls that were not underneath it. Painting only adds pixels and
+    /// never takes part in hit testing, so toasts can never block input.
     fn toasts(&self, ctx: &egui::Context) {
         if self.toasts.is_empty() {
             return;
         }
-        let pal = self.pal.clone();
-        egui::Area::new(egui::Id::new("toasts"))
-            .anchor(egui::Align2::RIGHT_BOTTOM, Vec2::new(-24.0, -24.0))
-            .order(egui::Order::Foreground)
-            .interactable(false)
-            .show(ctx, |ui| {
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::RIGHT), |ui| {
-                    for toast in self.toasts.iter().rev() {
-                        let color = match toast.kind {
-                            ToastKind::Info => pal.info,
-                            ToastKind::Success => pal.success,
-                            ToastKind::Warning => pal.warning,
-                            ToastKind::Error => pal.danger,
-                        };
-                        egui::Frame::none()
-                            .fill(pal.surface)
-                            .rounding(9.0)
-                            .stroke(egui::Stroke::new(1.0, pal.border))
-                            .inner_margin(egui::Margin::symmetric(12.0, 11.0))
-                            .shadow(egui::epaint::Shadow {
-                                offset: Vec2::new(0.0, 8.0),
-                                blur: 24.0,
-                                spread: 0.0,
-                                color: Color32::from_black_alpha(42),
-                            })
-                            .show(ui, |ui| {
-                                ui.set_max_width(390.0);
-                                ui.horizontal(|ui| {
-                                    let (rect, _) = ui.allocate_exact_size(Vec2::new(4.0, 20.0), egui::Sense::hover());
-                                    ui.painter().rect_filled(rect, 2.0, color);
-                                    ui.add_space(2.0);
-                                    ui.label(RichText::new(&toast.text).size(12.5).color(pal.text));
-                                });
-                            });
-                        ui.add_space(8.0);
-                    }
-                });
-            });
+        let pal = &self.pal;
+        let screen = ctx.screen_rect();
+        let max_width = (screen.width() - 48.0).clamp(220.0, 420.0);
+        let text_max = (max_width - 44.0).max(120.0);
+        let layer_id = egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("printbill_toasts"));
+        let painter = ctx.layer_painter(layer_id);
+        let mut bottom = screen.bottom() - 24.0;
+        for toast in self.toasts.iter().rev() {
+            let color = match toast.kind {
+                ToastKind::Info => pal.info,
+                ToastKind::Success => pal.success,
+                ToastKind::Warning => pal.warning,
+                ToastKind::Error => pal.danger,
+            };
+            let galley = painter.layout(
+                toast.text.clone(),
+                egui::FontId::proportional(12.5),
+                pal.text,
+                text_max,
+            );
+            let width = (galley.size().x.ceil() + 44.0).clamp(120.0, max_width);
+            let height = (galley.size().y + 22.0).max(42.0).ceil();
+            let rect = egui::Rect::from_min_size(
+                egui::pos2(screen.right() - 24.0 - width, bottom - height),
+                Vec2::new(width, height),
+            );
+            if rect.top() < screen.top() + 16.0 {
+                break;
+            }
+            painter.add(
+                egui::epaint::Shadow {
+                    offset: Vec2::new(0.0, 8.0),
+                    blur: 24.0,
+                    spread: 0.0,
+                    color: Color32::from_black_alpha(42),
+                }
+                .as_shape(rect, 9.0),
+            );
+            painter.rect(
+                rect,
+                9.0,
+                pal.surface,
+                egui::Stroke::new(1.0, pal.border),
+            );
+            let bar = egui::Rect::from_min_size(
+                egui::pos2(rect.left() + 12.0, rect.center().y - 10.0),
+                Vec2::new(4.0, 20.0),
+            );
+            painter.rect_filled(bar, 2.0, color);
+            painter.galley(
+                egui::pos2(
+                    rect.left() + 24.0,
+                    rect.center().y - galley.size().y / 2.0,
+                ),
+                galley,
+                pal.text,
+            );
+            bottom = rect.top() - 8.0;
+        }
     }
 }
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        format::set_context(self.lang, self.settings.currency());
         if self.style_dirty {
             theme::apply_style(ctx, &self.pal);
             self.style_dirty = false;
@@ -1519,6 +1810,14 @@ impl eframe::App for App {
                             Page::Projects => self.page_projects(ui),
                             Page::Filaments => self.page_filaments(ui),
                             Page::Invoices => self.page_invoices(ui),
+                            Page::Reports => self.page_reports(ui),
+                            Page::Business => {
+                                if self.settings.is_professional() {
+                                    self.page_business(ui)
+                                } else {
+                                    self.page_dashboard(ui)
+                                }
+                            }
                             Page::Settings => self.page_settings(ui),
                         }
                         ui.add_space(24.0);
@@ -1529,6 +1828,25 @@ impl eframe::App for App {
         self.first_run_modal(ctx);
         self.updater_modal(ctx);
         self.toasts(ctx);
+
+        // Limited diagnostic logging: only write when the set of open dialogs
+        // changes, so a future stuck-dialog report can be traced in app.log.
+        let mask = (self.first_run as u32)
+            | ((self.confirm.is_some() as u32) << 1)
+            | ((self.editor.is_some() as u32) << 2)
+            | ((self.filament_editor.is_some() as u32) << 3)
+            | ((self.filament_prompt.is_some() as u32) << 4)
+            | ((self.project_editor.is_some() as u32) << 5)
+            | ((self.invoice_edit.is_some() as u32) << 6)
+            | ((self.wizard.is_some() as u32) << 7)
+            | ((self.extra_modals_visible() as u32) << 8)
+            | ((self.payment_editor.is_some() as u32) << 9)
+            | ((self.updater.modal != crate::updater::UpdateModal::None) as u32) << 10;
+        if mask != self.ui_modal_mask {
+            self.ui_modal_mask = mask;
+            self.paths
+                .log_line(&format!("ui: open dialogs mask 0x{mask:03x}"));
+        }
     }
 }
 

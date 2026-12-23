@@ -4,7 +4,7 @@
 use eframe::egui;
 use egui::{Color32, RichText, Sense, Vec2};
 
-use crate::app::{page_header, App, ConfirmAction};
+use crate::app::{page_header, App, ConfirmAction, ToastKind};
 use crate::format;
 use crate::theme;
 
@@ -15,20 +15,41 @@ impl App {
         let mut edit: Option<i64> = None;
         let mut remove: Option<i64> = None;
 
+        let mut add_purchase = false;
         page_header(
             ui,
             &pal,
             self.t("Filamenten", "Filaments"),
             self.t(
-                "Prijzen per kilogram worden gebruikt bij import en herberekening",
-                "Prices per kilogram are used on import and recalculation",
+                "Voorraad, aankopen, verbruik en prijzen per kilogram",
+                "Stock, purchases, usage and prices per kilogram",
             ),
             |ui| {
-                if theme::primary(ui, &pal, self.t("Nieuw filament", "New filament")).clicked() {
+                if self.filament_tab == 1 {
+                    if theme::primary(ui, &pal, self.t("Aankoop registreren", "Register purchase")).clicked() {
+                        add_purchase = true;
+                    }
+                } else if theme::primary(ui, &pal, self.t("Nieuw filament", "New filament")).clicked() {
                     create = true;
                 }
             },
         );
+        let tab_labels = [
+            self.t("Rollen", "Rolls"),
+            self.t("Aankopen", "Purchases"),
+            self.t("Overzicht", "Overview"),
+        ];
+        if let Some(tab) = crate::pages::widgets::tabs(ui, &pal, &tab_labels, self.filament_tab.min(2)) {
+            self.filament_tab = tab;
+        }
+        ui.add_space(12.0);
+        if add_purchase {
+            self.open_purchase_editor(self.filaments.first().and_then(|f| f.id));
+        }
+        if self.filament_tab != 0 {
+            self.filament_manager_tabs(ui, &pal);
+            return;
+        }
 
         let with_price = self.filaments.iter().filter(|f| f.price_set && f.price_per_kg_cents() > 0).count();
         let missing = self.filaments.len().saturating_sub(with_price);
@@ -175,6 +196,168 @@ impl App {
     }
 }
 
+impl App {
+    fn filament_manager_tabs(&mut self, ui: &mut egui::Ui, pal: &theme::Palette) {
+        if self.filament_tab == 1 {
+            let purchases = self.purchases.clone();
+            let spent = self.db.total_filament_spent_cents();
+            let total_grams: f64 = purchases.iter().map(|p| p.quantity_g * p.rolls.max(1) as f64).sum();
+            let total_cost: i64 = purchases.iter().map(|p| p.price_cents * p.rolls.max(1)).sum::<i64>().max(spent);
+            let avg_kg = if total_grams > 0.0 { (total_cost as f64 * 1000.0 / total_grams).round() as i64 } else { 0 };
+            crate::pages::widgets::metrics(
+                ui,
+                pal,
+                &[
+                    (self.t("Aankopen", "Purchases"), purchases.len().to_string(), None),
+                    (self.t("Totaal uitgegeven", "Total spent"), format::money(total_cost), Some(pal.warning)),
+                    (self.t("Gemiddelde prijs", "Average price"), format!("{} / kg", format::money(avg_kg)), Some(pal.accent)),
+                    (self.t("Totaal gekocht", "Total bought"), format!("{} g", format::number(total_grams, 0)), None),
+                ],
+            );
+            ui.add_space(12.0);
+            let headers = vec![
+                self.t("Datum", "Date").to_string(),
+                self.t("Filament", "Filament").to_string(),
+                self.t("Merk", "Brand").to_string(),
+                self.t("Materiaal", "Material").to_string(),
+                self.t("Rollen", "Rolls").to_string(),
+                self.t("Gewicht", "Weight").to_string(),
+                self.t("Prijs", "Price").to_string(),
+                format!("{} / kg", self.t("Prijs", "Price")),
+            ];
+            let rows: Vec<Vec<String>> = purchases
+                .iter()
+                .map(|p| {
+                    let kg = if p.quantity_g > 0.0 { (p.price_cents as f64 * 1000.0 / p.quantity_g).round() as i64 } else { 0 };
+                    vec![
+                        format::date(&p.purchase_date),
+                        p.name.clone(),
+                        p.brand.clone(),
+                        p.material.clone(),
+                        p.rolls.max(1).to_string(),
+                        format!("{} g", format::number(p.quantity_g, 0)),
+                        format::money(p.price_cents),
+                        format::money(kg),
+                    ]
+                })
+                .collect();
+            if let Some(index) = crate::pages::widgets::table(ui, pal, &headers, &[1.0, 1.4, 1.0, 0.9, 0.6, 0.9, 1.0, 1.0], &rows, self.t("Nog geen aankopen geregistreerd.", "No purchases registered yet.")) {
+                self.purchase_selected = purchases.get(index).and_then(|p| p.id);
+            }
+            if let Some(id) = self.purchase_selected {
+                if purchases.iter().any(|p| p.id == Some(id)) {
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if theme::danger(ui, pal, self.t("Geselecteerde aankoop verwijderen", "Delete selected purchase")).clicked() {
+                            match self.db.delete_filament_purchase(id) {
+                                Ok(()) => {
+                                    self.purchase_selected = None;
+                                    self.toast(self.t("Aankoop verwijderd", "Purchase deleted"), ToastKind::Success);
+                                    self.reload();
+                                }
+                                Err(error) => self.toast(crate::i18n::error_text(&error, self.lang), ToastKind::Error),
+                            }
+                        }
+                    });
+                }
+            }
+        } else {
+            let low = self.db.low_stock_filaments(self.settings.low_stock_g);
+            let active = self.filaments.iter().filter(|f| f.status == "active").count();
+            let stock_g: f64 = self.filaments.iter().filter(|f| f.status != "archived").map(|f| f.remaining_g.unwrap_or(f.roll_weight_g)).sum();
+            let stock_value: i64 = self
+                .filaments
+                .iter()
+                .filter(|f| f.status != "archived")
+                .map(|f| {
+                    let grams = f.remaining_g.unwrap_or(f.roll_weight_g);
+                    if f.roll_weight_g > 0.0 && f.price_set {
+                        (f.purchase_price_cents as f64 * grams / f.roll_weight_g).round() as i64
+                    } else {
+                        0
+                    }
+                })
+                .sum();
+            crate::pages::widgets::metrics(
+                ui,
+                pal,
+                &[
+                    (self.t("Actieve rollen", "Active rolls"), active.to_string(), Some(pal.accent)),
+                    (self.t("Totale voorraad", "Total stock"), format!("{} g", format::number(stock_g, 0)), None),
+                    (self.t("Voorraadwaarde", "Stock value"), format::money(stock_value), Some(pal.success)),
+                    (self.t("Totaal uitgegeven", "Total spent"), format::money(self.db.total_filament_spent_cents()), Some(pal.warning)),
+                    (self.t("Lage voorraad", "Low stock"), low.len().to_string(), Some(if low.is_empty() { pal.muted } else { pal.danger })),
+                ],
+            );
+            ui.add_space(12.0);
+            if !low.is_empty() {
+                theme::banner(pal, pal.danger).show(ui, |ui| {
+                    let full = ui.available_width();
+                    theme::constrain_width(ui, (full - 26.0).max(160.0));
+                    let names: Vec<String> = low.iter().map(|f| format!("{} ({} g)", f.display_name(), format::number(f.remaining_g.unwrap_or(0.0), 0))).collect();
+                    ui.label(RichText::new(format!("{}: {}", self.t("Lage voorraad", "Low stock"), names.join(", "))).size(11.5).color(pal.danger));
+                });
+                ui.add_space(12.0);
+            }
+            ui.label(RichText::new(self.t("Verbruik per materiaal", "Usage per material")).size(13.5).family(theme::bold()).color(pal.text));
+            ui.add_space(6.0);
+            let materials = self.db.total_consumption_by_material();
+            let rows: Vec<Vec<String>> = materials.iter().map(|m| vec![m.material.clone(), format!("{} g", format::number(m.grams, 0)), format::money(m.cost_cents)]).collect();
+            crate::pages::widgets::table(
+                ui,
+                pal,
+                &[self.t("Materiaal", "Material").to_string(), self.t("Gram", "Grams").to_string(), self.t("Kosten", "Cost").to_string()],
+                &[2.0, 1.0, 1.2],
+                &rows,
+                self.t("Nog geen verbruik.", "No usage yet."),
+            );
+            ui.add_space(12.0);
+            ui.label(RichText::new(self.t("Verbruik per kleur", "Usage per colour")).size(13.5).family(theme::bold()).color(pal.text));
+            ui.add_space(6.0);
+            let colors = self.db.total_consumption_by_color();
+            let rows: Vec<Vec<String>> = colors
+                .iter()
+                .map(|c| {
+                    vec![
+                        format::color_label(&c.color_hex, self.lang),
+                        c.material.clone(),
+                        format!("{} g", format::number(c.grams, 0)),
+                        format::money(c.cost_cents),
+                    ]
+                })
+                .collect();
+            let swatches: Vec<String> = colors.iter().map(|c| c.color_hex.clone()).collect();
+            crate::pages::widgets::table_with_swatches(
+                ui,
+                pal,
+                &[self.t("Kleur", "Colour").to_string(), self.t("Materiaal", "Material").to_string(), self.t("Gram", "Grams").to_string(), self.t("Kosten", "Cost").to_string()],
+                &[1.2, 1.3, 1.0, 1.2],
+                &rows,
+                0,
+                &swatches,
+                self.t("Nog geen kleurgegevens.", "No colour data yet."),
+            );
+            ui.add_space(12.0);
+            ui.label(RichText::new(self.t("Recente aankopen", "Recent purchases")).size(13.5).family(theme::bold()).color(pal.text));
+            ui.add_space(6.0);
+            let rows: Vec<Vec<String>> = self
+                .purchases
+                .iter()
+                .take(8)
+                .map(|p| vec![format::date(&p.purchase_date), format!("{} {}", p.brand, p.name), p.material.clone(), format::money(p.price_cents), format!("{} g", format::number(p.quantity_g, 0))])
+                .collect();
+            crate::pages::widgets::table(
+                ui,
+                pal,
+                &[self.t("Datum", "Date").to_string(), self.t("Filament", "Filament").to_string(), self.t("Materiaal", "Material").to_string(), self.t("Prijs", "Price").to_string(), self.t("Gewicht", "Weight").to_string()],
+                &[1.0, 2.0, 1.0, 1.0, 0.9],
+                &rows,
+                self.t("Nog geen aankopen.", "No purchases yet."),
+            );
+        }
+    }
+}
+
 fn filament_metric(
     ui: &mut egui::Ui,
     pal: &theme::Palette,
@@ -220,7 +403,7 @@ fn filament_card(
     delete_clicked: &mut bool,
 ) {
     let inner_w = (width - 2.0).max(160.0);
-    let color = theme::parse_hex(&filament.color_hex);
+    let color = theme::swatch_fill(&filament.color_hex);
     let price_known = filament.price_set && filament.price_per_kg_cents() > 0;
     egui::Frame::none()
         .fill(pal.surface)
@@ -243,15 +426,7 @@ fn filament_card(
                     theme::constrain_width(ui, (inner_w - 32.0).max(120.0));
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 11.0;
-                        let (rect, _) = ui.allocate_exact_size(Vec2::splat(42.0), Sense::hover());
-                        ui.painter().rect_filled(rect, 10.0, color);
-                        ui.painter().rect_stroke(
-                            rect,
-                            10.0,
-                            egui::Stroke::new(1.0, Color32::from_black_alpha(34)),
-                        );
-                        ui.painter().circle_filled(rect.center(), 7.0, theme::alpha(Color32::WHITE, 150));
-                        ui.painter().circle_filled(rect.center(), 3.5, color);
+                        theme::color_swatch_sized(ui, pal, 42.0, 10.0, &filament.color_hex);
                         ui.vertical(|ui| {
                             ui.label(
                                 RichText::new(filament.display_name())
@@ -267,7 +442,15 @@ fn filament_card(
                                 tags.push(filament.brand.clone());
                             }
                             if !filament.color_hex.is_empty() {
-                                tags.push(filament.color_hex.clone());
+                                tags.push(format::color_label(&filament.color_hex, app.lang));
+                            }
+                            tags.push(match filament.status.as_str() {
+                                "used_up" => app.t("Opgebruikt", "Used up").to_string(),
+                                "archived" => app.t("Gearchiveerd", "Archived").to_string(),
+                                _ => app.t("Actief", "Active").to_string(),
+                            });
+                            if filament.remaining_g.unwrap_or(filament.roll_weight_g) <= app.settings.low_stock_g {
+                                tags.push(app.t("Lage voorraad", "Low stock").to_string());
                             }
                             ui.label(
                                 RichText::new(tags.join("  \u{00b7}  "))

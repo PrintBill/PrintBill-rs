@@ -254,7 +254,7 @@ impl Db {
             .conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap_or(0);
-        if version > 8 {
+        if version > crate::db_more::SCHEMA_VERSION {
             return Err("De database is gemaakt met een nieuwere versie van PrintBill.".to_string());
         }
         self.conn
@@ -307,6 +307,7 @@ impl Db {
         self.conn
             .execute_batch("PRAGMA user_version = 8")
             .map_err(|e| format!("Database bijwerken mislukt: {e}"))?;
+        crate::db_more::migrate(self)?;
         Ok(())
     }
 
@@ -438,6 +439,16 @@ PRAGMA foreign_keys = ON;
     pub fn reset_all(&self) -> DbResult<()> {
         let tx = self.conn.unchecked_transaction().map_err(|e| e.to_string())?;
         for table in [
+            "filament_stock_usage",
+            "filament_purchases",
+            "custom_costs",
+            "order_items",
+            "orders",
+            "quote_items",
+            "quotes",
+            "clients",
+            "printers",
+            "electricity_profiles",
             "print_filaments",
             "invoice_items",
             "invoice_versions",
@@ -539,7 +550,7 @@ PRAGMA foreign_keys = ON;
             .execute(
                 "INSERT INTO filament_profiles(name, brand, material, color_hex, purchase_price_cents,
                  roll_weight_g, remaining_g, tray_info_idx, notes, filament_id, price_set, auto_created,
-                 created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                 status, purchase_date, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 params![
                     profile.name.trim(),
                     profile.brand.trim(),
@@ -557,6 +568,8 @@ PRAGMA foreign_keys = ON;
                     },
                     if profile.price_set || profile.purchase_price_cents > 0 { 1 } else { 0 },
                     if profile.auto_created { 1 } else { 0 },
+                    if profile.status.trim().is_empty() { "active" } else { profile.status.trim() },
+                    profile.purchase_date.trim(),
                     stamp,
                     stamp
                 ],
@@ -573,7 +586,7 @@ PRAGMA foreign_keys = ON;
             .execute(
                 "UPDATE filament_profiles SET name=?, brand=?, material=?, color_hex=?,
                  purchase_price_cents=?, roll_weight_g=?, remaining_g=?, tray_info_idx=?, notes=?,
-                 filament_id=?, price_set=?, auto_created=?, updated_at=? WHERE id=?",
+                 filament_id=?, price_set=?, auto_created=?, status=?, purchase_date=?, updated_at=? WHERE id=?",
                 params![
                     profile.name.trim(),
                     profile.brand.trim(),
@@ -591,6 +604,8 @@ PRAGMA foreign_keys = ON;
                     },
                     if profile.price_set || profile.purchase_price_cents > 0 { 1 } else { 0 },
                     if profile.auto_created { 1 } else { 0 },
+                    if profile.status.trim().is_empty() { "active" } else { profile.status.trim() },
+                    profile.purchase_date.trim(),
                     crate::format::now_iso(),
                     id
                 ],
@@ -710,8 +725,8 @@ PRAGMA foreign_keys = ON;
              slicer_version, material_cost_cents, energy_cost_cents, machine_cost_cents, extra_cost_cents,
              extra_cost_description, total_cost_cents, energy_kwh, electricity_price_cents_per_kwh,
              printer_power_watts, machine_rate_cents_per_hour, invoice_id, paid_at, warnings_json,
-             metadata_json, created_at, updated_at)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+             metadata_json, created_at, updated_at, printer_id, electricity_profile_id, custom_cost_cents)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             params![
                 if job.name.trim().is_empty() { "Naamloze print" } else { job.name.trim() },
                 if job.imported_at.is_empty() { stamp.clone() } else { job.imported_at.clone() },
@@ -742,7 +757,10 @@ PRAGMA foreign_keys = ON;
                 serde_json::to_string(&job.warnings).unwrap_or_else(|_| "[]".to_string()),
                 serde_json::to_string(&job.metadata).unwrap_or_else(|_| "{}".to_string()),
                 stamp,
-                stamp
+                stamp,
+                job.printer_id,
+                job.electricity_profile_id,
+                job.custom_cost_cents.max(0)
             ],
         )
         .map_err(|e| {
@@ -755,6 +773,7 @@ PRAGMA foreign_keys = ON;
         let id = tx.last_insert_rowid();
         insert_filament_rows(&tx, id, filaments)?;
         tx.commit().map_err(|e| e.to_string())?;
+        let _ = self.reconcile_print_stock(id);
         Ok(id)
     }
 
@@ -786,7 +805,7 @@ PRAGMA foreign_keys = ON;
              material_cost_cents=?, energy_cost_cents=?, machine_cost_cents=?, total_cost_cents=?,
              energy_kwh=?, electricity_price_cents_per_kwh=?, printer_power_watts=?,
              machine_rate_cents_per_hour=?, warnings_json=?, metadata_json=?,
-             selected_from_status=?, updated_at=? WHERE id=?",
+             selected_from_status=?, printer_id=?, electricity_profile_id=?, custom_cost_cents=?, updated_at=? WHERE id=?",
             params![
                 if job.name.trim().is_empty() { "Naamloze print".to_string() } else { job.name.trim().to_string() },
                 job.printer_model,
@@ -809,6 +828,9 @@ PRAGMA foreign_keys = ON;
                 serde_json::to_string(&job.warnings).unwrap_or_else(|_| "[]".to_string()),
                 serde_json::to_string(&job.metadata).unwrap_or_else(|_| "{}".to_string()),
                 if job.status == "selected" && invoice_id.is_none() { job.selected_from_status.clone() } else { String::new() },
+                job.printer_id,
+                job.electricity_profile_id,
+                job.custom_cost_cents.max(0),
                 crate::format::now_iso(),
                 id
             ],
@@ -817,7 +839,9 @@ PRAGMA foreign_keys = ON;
         tx.execute("DELETE FROM print_filaments WHERE print_id = ?1", [id])
             .map_err(|e| e.to_string())?;
         insert_filament_rows(&tx, id, filaments)?;
-        tx.commit().map_err(|e| e.to_string())
+        tx.commit().map_err(|e| e.to_string())?;
+        let _ = self.reconcile_print_stock(id);
+        Ok(())
     }
 
     pub fn get_print(&self, id: i64) -> Option<PrintJob> {
@@ -1028,6 +1052,7 @@ PRAGMA foreign_keys = ON;
         if invoice_id.is_some() {
             return Err("Deze print hoort bij een afgerekend document en kan niet worden verwijderd.".to_string());
         }
+        let _ = self.release_print_stock(id);
         self.conn.execute("DELETE FROM prints WHERE id=?1", [id]).map_err(|e| e.to_string())?;
         Ok(thumbnail)
     }
@@ -1156,7 +1181,7 @@ PRAGMA foreign_keys = ON;
     }
 
     pub fn create_invoice(&self, invoice: &Invoice, items: &[InvoiceItem], print_ids: &[i64]) -> DbResult<i64> {
-        if items.is_empty() || print_ids.is_empty() {
+        if items.is_empty() {
             return Err("Een afrekening moet minimaal één print bevatten.".to_string());
         }
         let stamp = if invoice.created_at.is_empty() {
@@ -1183,7 +1208,9 @@ PRAGMA foreign_keys = ON;
              project_id, project_name, print_count, total_grams, total_time_seconds,
              material_cost_cents, energy_cost_cents, machine_cost_cents, extra_cost_cents, total_cents,
              pdf_path, notes, include_material, include_electricity, include_machine, include_extra,
-             status, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+             status, updated_at, payment_status, amount_paid_cents, due_date, paid_date, vat_rate_bp, vat_inclusive,
+             language, currency_code, client_id, order_id, quote_id)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             params![
                 invoice.document_number,
                 invoice.invoice_type,
@@ -1217,7 +1244,18 @@ PRAGMA foreign_keys = ON;
                 if invoice.include_machine { 1 } else { 0 },
                 if invoice.include_extra { 1 } else { 0 },
                 if invoice.status.is_empty() { "definitief" } else { &invoice.status },
-                stamp
+                stamp,
+                if invoice.payment_status.is_empty() { "open" } else { invoice.payment_status.as_str() },
+                invoice.amount_paid_cents.max(0),
+                invoice.due_date,
+                invoice.paid_date,
+                invoice.vat_rate_bp.max(0),
+                if invoice.vat_inclusive { 1 } else { 0 },
+                invoice.language,
+                invoice.currency_code,
+                invoice.client_id,
+                invoice.order_id,
+                invoice.quote_id
             ],
         )
         .map_err(|e| {
@@ -1229,16 +1267,18 @@ PRAGMA foreign_keys = ON;
         })?;
         let invoice_id = tx.last_insert_rowid();
         insert_invoice_items(&tx, invoice_id, items)?;
-        let placeholders = print_ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
-        let sql = format!(
-            "UPDATE prints SET status='paid', invoice_id=?, paid_at=?, selected_from_status='', updated_at=? WHERE id IN ({placeholders})"
-        );
-        let mut values: Vec<Box<dyn rusqlite::ToSql>> = vec![Box::new(invoice_id), Box::new(stamp.clone()), Box::new(stamp)];
-        for id in print_ids {
-            values.push(Box::new(*id));
+        if !print_ids.is_empty() {
+            let placeholders = print_ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+            let sql = format!(
+                "UPDATE prints SET status='paid', invoice_id=?, paid_at=?, selected_from_status='', updated_at=? WHERE id IN ({placeholders})"
+            );
+            let mut values: Vec<Box<dyn rusqlite::ToSql>> = vec![Box::new(invoice_id), Box::new(stamp.clone()), Box::new(stamp)];
+            for id in print_ids {
+                values.push(Box::new(*id));
+            }
+            tx.execute(&sql, rusqlite::params_from_iter(values.iter().map(|v| v.as_ref())))
+                .map_err(|e| e.to_string())?;
         }
-        tx.execute(&sql, rusqlite::params_from_iter(values.iter().map(|v| v.as_ref())))
-            .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
         Ok(invoice_id)
     }
@@ -1325,7 +1365,8 @@ PRAGMA foreign_keys = ON;
              project_id=?, project_name=?, print_count=?,
              total_grams=?, total_time_seconds=?, material_cost_cents=?, energy_cost_cents=?, machine_cost_cents=?,
              extra_cost_cents=?, total_cents=?, pdf_path=?, notes=?, include_material=?, include_electricity=?,
-             include_machine=?, include_extra=?, status=?, updated_at=? WHERE id=?",
+             include_machine=?, include_extra=?, status=?, updated_at=?, payment_status=?, amount_paid_cents=?,
+             due_date=?, paid_date=?, vat_rate_bp=?, vat_inclusive=?, language=?, currency_code=?, client_id=?, order_id=?, quote_id=? WHERE id=?",
             params![
                 if invoice.invoice_type.is_empty() { "single" } else { &invoice.invoice_type },
                 if invoice.pdf_layout.is_empty() { "multi_page" } else { &invoice.pdf_layout },
@@ -1358,6 +1399,17 @@ PRAGMA foreign_keys = ON;
                 if invoice.include_extra { 1 } else { 0 },
                 if invoice.status.is_empty() { "definitief" } else { &invoice.status },
                 stamp,
+                if invoice.payment_status.is_empty() { "open" } else { invoice.payment_status.as_str() },
+                invoice.amount_paid_cents.max(0),
+                invoice.due_date,
+                invoice.paid_date,
+                invoice.vat_rate_bp.max(0),
+                if invoice.vat_inclusive { 1 } else { 0 },
+                invoice.language,
+                invoice.currency_code,
+                invoice.client_id,
+                invoice.order_id,
+                invoice.quote_id,
                 id
             ],
         )
@@ -1398,7 +1450,9 @@ PRAGMA foreign_keys = ON;
              project_id, project_name, print_count, total_grams, total_time_seconds,
              material_cost_cents, energy_cost_cents, machine_cost_cents, extra_cost_cents, total_cents,
              pdf_path, notes, include_material, include_electricity, include_machine, include_extra,
-             status, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+             status, updated_at, payment_status, amount_paid_cents, due_date, paid_date, vat_rate_bp, vat_inclusive,
+             language, currency_code, client_id, order_id, quote_id)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             params![
                 number, source.invoice_type, source.pdf_layout, stamp, "", "", "",
                 "", "", "", "", "", "", "", "", source.project_id,
@@ -1409,7 +1463,9 @@ PRAGMA foreign_keys = ON;
                 if source.include_electricity { 1 } else { 0 },
                 if source.include_machine { 1 } else { 0 },
                 if source.include_extra { 1 } else { 0 },
-                "concept", stamp
+                "concept", stamp, "open", 0, "", "", source.vat_rate_bp,
+                if source.vat_inclusive { 1 } else { 0 },
+                source.language, source.currency_code, source.client_id, source.order_id, source.quote_id
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -1689,6 +1745,8 @@ fn row_to_profile(row: &Row<'_>) -> rusqlite::Result<FilamentProfile> {
         filament_id: row.get("filament_id").unwrap_or_default(),
         price_set: row.get::<_, i64>("price_set").unwrap_or(0) != 0,
         auto_created: row.get::<_, i64>("auto_created").unwrap_or(0) != 0,
+        status: row.get::<_, String>("status").unwrap_or_else(|_| "active".to_string()),
+        purchase_date: row.get::<_, String>("purchase_date").unwrap_or_default(),
     })
 }
 
@@ -1753,6 +1811,9 @@ fn row_to_print(row: &Row<'_>) -> rusqlite::Result<PrintJob> {
         electricity_price_cents_per_kwh: row.get("electricity_price_cents_per_kwh")?,
         printer_power_watts: row.get("printer_power_watts")?,
         machine_rate_cents_per_hour: row.get("machine_rate_cents_per_hour")?,
+        printer_id: row.get("printer_id").ok(),
+        electricity_profile_id: row.get("electricity_profile_id").ok(),
+        custom_cost_cents: row.get::<_, Option<i64>>("custom_cost_cents").ok().flatten().unwrap_or(0),
         invoice_id: row.get("invoice_id").ok(),
         paid_at: row.get::<_, Option<String>>("paid_at").ok().flatten().unwrap_or_default(),
         selected_from_status: row.get("selected_from_status").unwrap_or_default(),
@@ -1819,6 +1880,17 @@ fn row_to_invoice(row: &Row<'_>) -> rusqlite::Result<Invoice> {
         include_electricity: row.get::<_, Option<i64>>("include_electricity").ok().flatten().unwrap_or(0) != 0,
         include_machine: row.get::<_, Option<i64>>("include_machine").ok().flatten().unwrap_or(0) != 0,
         include_extra: row.get::<_, Option<i64>>("include_extra").ok().flatten().unwrap_or(0) != 0,
+        payment_status: row.get::<_, Option<String>>("payment_status").ok().flatten().unwrap_or_else(|| "open".to_string()),
+        amount_paid_cents: row.get::<_, Option<i64>>("amount_paid_cents").ok().flatten().unwrap_or(0),
+        due_date: row.get::<_, Option<String>>("due_date").ok().flatten().unwrap_or_default(),
+        paid_date: row.get::<_, Option<String>>("paid_date").ok().flatten().unwrap_or_default(),
+        vat_rate_bp: row.get::<_, Option<i64>>("vat_rate_bp").ok().flatten().unwrap_or(0),
+        vat_inclusive: row.get::<_, Option<i64>>("vat_inclusive").ok().flatten().unwrap_or(0) != 0,
+        language: row.get::<_, Option<String>>("language").ok().flatten().unwrap_or_default(),
+        currency_code: row.get::<_, Option<String>>("currency_code").ok().flatten().unwrap_or_default(),
+        client_id: row.get("client_id").ok(),
+        order_id: row.get("order_id").ok(),
+        quote_id: row.get("quote_id").ok(),
         items: Vec::new(),
     })
 }

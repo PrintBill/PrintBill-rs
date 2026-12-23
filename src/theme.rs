@@ -158,6 +158,17 @@ impl Palette {
             mix(color, self.surface, 0.12)
         }
     }
+
+    /// Ink-coloured text. In the light theme this is the original deep ink.
+    /// In the dark theme it uses the readable primary text colour instead of
+    /// the dark ink that is meant for filled panels.
+    pub fn ink_text(&self) -> Color32 {
+        if self.dark {
+            self.text
+        } else {
+            self.ink
+        }
+    }
 }
 
 pub fn bold() -> FontFamily {
@@ -192,6 +203,11 @@ pub fn apply_style(ctx: &egui::Context, palette: &Palette) {
     visuals.widgets.active.fg_stroke = Stroke::new(1.0, palette.text);
     visuals.widgets.open.bg_fill = palette.surface;
     visuals.widgets.open.weak_bg_fill = palette.surface;
+    let input_rounding: egui::Rounding = 6.0.into();
+    visuals.widgets.inactive.rounding = input_rounding;
+    visuals.widgets.hovered.rounding = input_rounding;
+    visuals.widgets.active.rounding = input_rounding;
+    visuals.widgets.open.rounding = input_rounding;
     visuals.selection.bg_fill = alpha(palette.accent, 64);
     visuals.selection.stroke = Stroke::new(1.0, palette.accent);
     visuals.window_rounding = 14.0.into();
@@ -377,6 +393,21 @@ pub fn danger(ui: &mut Ui, palette: &Palette, text: &str) -> Response {
     )
 }
 
+pub fn danger_small(ui: &mut Ui, palette: &Palette, text: &str) -> Response {
+    ui.add(
+        egui::Button::new(
+            RichText::new(text)
+                .size(12.0)
+                .family(bold())
+                .color(palette.danger),
+        )
+        .fill(palette.soft(palette.danger))
+        .rounding(6.0)
+        .stroke(Stroke::new(1.0, alpha(palette.danger, 60)))
+        .min_size(Vec2::new(0.0, 30.0)),
+    )
+}
+
 pub fn danger_solid(ui: &mut Ui, palette: &Palette, text: &str) -> Response {
     ui.add(
         egui::Button::new(
@@ -425,6 +456,54 @@ pub fn chip(ui: &mut Ui, palette: &Palette, text: &str, active: bool) -> Respons
 pub fn status_pill(ui: &mut Ui, palette: &Palette, status: &str, label: &str) {
     let color = palette.status(status);
     status_badge(ui, palette, color, label);
+}
+
+/// Fill colour for a filament swatch. Invalid or empty colours fall back to a
+/// neutral grey so the swatch is always visible.
+pub fn swatch_fill(hex: &str) -> Color32 {
+    match crate::format::parse_hex_rgb(hex) {
+        Some((r, g, b)) => Color32::from_rgb(r, g, b),
+        None => Color32::from_rgb(128, 128, 128),
+    }
+}
+
+pub fn paint_swatch(
+    painter: &egui::Painter,
+    palette: &Palette,
+    rect: egui::Rect,
+    rounding: f32,
+    hex: &str,
+) {
+    let fill = swatch_fill(hex);
+    let luminance = 0.2126 * fill.r() as f32 + 0.7152 * fill.g() as f32 + 0.0722 * fill.b() as f32;
+    // Light colours need a stronger border so white or pale swatches stay visible
+    // on the paper surface. Darker colours get a subtle border for contrast.
+    let border = if luminance > 210.0 {
+        Color32::from_black_alpha(105)
+    } else {
+        alpha(palette.text, 80)
+    };
+    painter.rect(rect, rounding, fill, Stroke::new(1.0, border));
+}
+
+/// Small square colour swatch used everywhere a filament colour is shown.
+pub fn color_swatch(ui: &mut Ui, palette: &Palette, hex: &str) -> Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(14.0, 14.0), Sense::hover());
+    paint_swatch(ui.painter(), palette, rect, 3.0, hex);
+    response
+}
+
+/// Larger colour swatch with a custom size and corner rounding.
+pub fn color_swatch_sized(
+    ui: &mut Ui,
+    palette: &Palette,
+    size: f32,
+    rounding: f32,
+    hex: &str,
+) -> Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+    paint_swatch(ui.painter(), palette, rect, rounding, hex);
+    response
 }
 
 pub fn status_badge(ui: &mut Ui, palette: &Palette, color: Color32, label: &str) {
@@ -603,6 +682,8 @@ pub enum Icon {
     Update,
     Clock,
     Weight,
+    Chart,
+    Business,
 }
 
 pub fn draw_icon(painter: &egui::Painter, center: egui::Pos2, icon: Icon, color: Color32) {
@@ -899,6 +980,26 @@ pub fn draw_icon(painter: &egui::Painter, center: egui::Pos2, icon: Icon, color:
             painter.line_segment([right, top], stroke);
             painter.circle_stroke(top, 1.8, thin);
         }
+        Icon::Chart => {
+            let base = center + Vec2::new(0.0, 6.0);
+            painter.line_segment([center + Vec2::new(-7.0, 6.0), center + Vec2::new(7.0, 6.0)], stroke);
+            for (dx, top) in [(-4.5f32, 1.5f32), (0.0, -5.0), (4.5, -1.5)] {
+                painter.line_segment(
+                    [center + Vec2::new(dx, 6.0), center + Vec2::new(dx, top)],
+                    stroke,
+                );
+            }
+            let _ = base;
+        }
+        Icon::Business => {
+            let rect = egui::Rect::from_min_max(center + Vec2::new(-7.0, -2.0), center + Vec2::new(7.0, 7.0));
+            painter.rect_stroke(rect, 1.5, stroke);
+            painter.line_segment([center + Vec2::new(-4.0, -2.0), center + Vec2::new(-4.0, -6.5)], thin);
+            painter.line_segment([center + Vec2::new(-4.0, -6.5), center + Vec2::new(5.0, -6.5)], thin);
+            painter.line_segment([center + Vec2::new(5.0, -6.5), center + Vec2::new(5.0, -3.5)], thin);
+            painter.line_segment([center + Vec2::new(-3.0, 1.5), center + Vec2::new(3.0, 1.5)], thin);
+            painter.line_segment([center + Vec2::new(0.0, 1.5), center + Vec2::new(0.0, 4.0)], thin);
+        }
     }
 }
 
@@ -911,7 +1012,7 @@ pub fn nav_item(
     badge: Option<i64>,
 ) -> Response {
     let width = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 42.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 38.0), Sense::click());
     let hovered = response.hovered();
     if active {
         ui.painter()
@@ -941,11 +1042,29 @@ pub fn nav_item(
     };
     let icon_center = egui::pos2(rect.left() + 24.0, rect.center().y);
     draw_icon(ui.painter(), icon_center, icon, icon_color);
+    let font_id = FontId::new(13.2, if active { bold() } else { FontFamily::Proportional });
+    let has_badge = badge.filter(|value| *value > 0).is_some();
+    let max_text_w = (rect.width() - 44.0 - if has_badge { 42.0 } else { 8.0 }).max(24.0);
+    let mut shown = label.to_string();
+    let measure = |text: &str| -> f32 {
+        ui.fonts(|fonts| {
+            fonts
+                .layout_no_wrap(text.to_string(), font_id.clone(), text_color)
+                .size()
+                .x
+        })
+    };
+    if measure(&shown) > max_text_w {
+        while shown.chars().count() > 1 && measure(&format!("{shown}\u{2026}")) > max_text_w {
+            shown.pop();
+        }
+        shown = format!("{}\u{2026}", shown.trim_end());
+    }
     ui.painter().text(
         egui::pos2(rect.left() + 44.0, rect.center().y),
         Align2::LEFT_CENTER,
-        label,
-        FontId::new(13.2, if active { bold() } else { FontFamily::Proportional }),
+        &shown,
+        font_id,
         text_color,
     );
     if let Some(value) = badge.filter(|value| *value > 0) {

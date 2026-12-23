@@ -15,9 +15,24 @@ pub struct FilamentProfile {
     pub filament_id: String,
     pub price_set: bool,
     pub auto_created: bool,
+    /// "active", "used_up" or "archived".
+    pub status: String,
+    pub purchase_date: String,
 }
 
 impl FilamentProfile {
+    pub fn status_label(&self) -> &'static str {
+        match self.status.as_str() {
+            "used_up" => "used_up",
+            "archived" => "archived",
+            _ => "active",
+        }
+    }
+
+    pub fn remaining_or_weight(&self) -> f64 {
+        self.remaining_g.unwrap_or(self.roll_weight_g).max(0.0)
+    }
+
     pub fn price_per_kg_cents(&self) -> i64 {
         if self.purchase_price_cents <= 0 || self.roll_weight_g <= 0.0 {
             return 0;
@@ -94,7 +109,7 @@ impl FilamentUsage {
             details.push(self.brand.clone());
         }
         if !self.color_hex.is_empty() {
-            details.push(self.color_hex.clone());
+            details.push(crate::format::color_label(&self.color_hex, crate::format::context().lang));
         }
         if self.grams > 0.0 {
             details.push(crate::format::grams(self.grams));
@@ -141,6 +156,11 @@ pub struct PrintJob {
     pub metadata: serde_json::Value,
     pub created_at: String,
     pub updated_at: String,
+    pub printer_id: Option<i64>,
+    pub electricity_profile_id: Option<i64>,
+    /// Sum of custom cost items linked to this print. Kept separate from the
+    /// fixed "other costs" field and always included in the print total.
+    pub custom_cost_cents: i64,
     // Derived values
     pub filaments: Vec<FilamentUsage>,
     pub project_name: String,
@@ -276,10 +296,80 @@ pub struct Invoice {
     pub include_electricity: bool,
     pub include_machine: bool,
     pub include_extra: bool,
+    /// Payment state: "open", "partial" or "paid".
+    pub payment_status: String,
+    pub amount_paid_cents: i64,
+    pub due_date: String,
+    pub paid_date: String,
+    /// VAT rate in basis points (2100 = 21.00%).
+    pub vat_rate_bp: i64,
+    /// True when total_cents already includes VAT.
+    pub vat_inclusive: bool,
+    pub language: String,
+    pub currency_code: String,
+    pub client_id: Option<i64>,
+    pub order_id: Option<i64>,
+    pub quote_id: Option<i64>,
     pub items: Vec<InvoiceItem>,
 }
 
 impl Invoice {
+    /// Amount excluding VAT, VAT amount and total including VAT.
+    pub fn vat_breakdown(&self) -> (i64, i64, i64) {
+        vat_breakdown(self.total_cents, self.vat_rate_bp, self.vat_inclusive)
+    }
+
+    pub fn grand_total_cents(&self) -> i64 {
+        self.vat_breakdown().2
+    }
+
+    pub fn outstanding_cents(&self) -> i64 {
+        if self.payment_status == "cancelled" {
+            return 0;
+        }
+        (self.grand_total_cents() - self.amount_paid_cents.max(0)).max(0)
+    }
+
+    pub fn is_overdue(&self) -> bool {
+        if self.payment_status == "cancelled" || self.outstanding_cents() <= 0 || self.due_date.trim().is_empty() {
+            return false;
+        }
+        match crate::format::parse_date(&self.due_date) {
+            Some(due) => due < chrono::Local::now().date_naive(),
+            None => false,
+        }
+    }
+
+    pub fn payment_label(&self) -> &'static str {
+        if self.payment_status == "cancelled" {
+            "cancelled"
+        } else if self.payment_status == "paid" || self.outstanding_cents() <= 0 {
+            "paid"
+        } else if self.payment_status == "partial" || self.amount_paid_cents > 0 {
+            "partial"
+        } else {
+            "open"
+        }
+    }
+
+    pub fn payment_label_for(&self, lang: crate::i18n::Lang) -> &'static str {
+        match self.payment_label() {
+            "cancelled" => lang.pick("Geannuleerd", "Cancelled"),
+            "paid" => lang.pick("Betaald", "Paid"),
+            "partial" => lang.pick("Gedeeltelijk betaald", "Partially paid"),
+            _ => lang.pick("Nog te betalen", "To pay"),
+        }
+    }
+
+    pub fn status_label_for(&self, lang: crate::i18n::Lang) -> &'static str {
+        match self.status.as_str() {
+            "concept" | "draft" => lang.pick("Concept", "Draft"),
+            "verzonden" | "sent" => lang.pick("Verzonden", "Sent"),
+            "betaald" | "paid" => lang.pick("Betaald", "Paid"),
+            _ => lang.pick("Definitief", "Final"),
+        }
+    }
+
     pub fn is_company_customer(&self) -> bool {
         self.customer_type.trim().eq_ignore_ascii_case("company")
     }
@@ -421,6 +511,259 @@ pub struct DashboardStats {
     pub new_count: i64,
     pub selected_count: i64,
     pub paid_count: i64,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct FilamentPurchase {
+    pub id: Option<i64>,
+    pub profile_id: Option<i64>,
+    pub purchase_date: String,
+    pub brand: String,
+    pub name: String,
+    pub material: String,
+    pub color_hex: String,
+    pub price_cents: i64,
+    pub quantity_g: f64,
+    pub rolls: i64,
+    pub created_at: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ElectricityProfile {
+    pub id: Option<i64>,
+    pub name: String,
+    pub price_cents_per_kwh: i64,
+    pub is_default: bool,
+    pub archived: bool,
+    pub notes: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Printer {
+    pub id: Option<i64>,
+    pub name: String,
+    pub brand: String,
+    pub model: String,
+    pub max_power_watts: i64,
+    pub electricity_profile_id: Option<i64>,
+    pub machine_rate_cents_per_hour: i64,
+    pub active: bool,
+    pub notes: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct CustomCost {
+    pub id: Option<i64>,
+    pub name: String,
+    pub description: String,
+    pub amount_cents: i64,
+    pub cost_date: String,
+    pub print_id: Option<i64>,
+    pub project_id: Option<i64>,
+    pub print_name: String,
+    pub project_name: String,
+    pub created_at: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Client {
+    pub id: Option<i64>,
+    pub name: String,
+    pub contact_person: String,
+    pub email: String,
+    pub phone: String,
+    pub address: String,
+    pub postal_code: String,
+    pub city: String,
+    pub country: String,
+    pub vat_number: String,
+    pub notes: String,
+    pub archived: bool,
+    pub created_at: String,
+    pub updated_at: String,
+    // Derived values
+    pub order_count: i64,
+    pub quote_count: i64,
+    pub invoice_count: i64,
+    pub revenue_cents: i64,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct QuoteItem {
+    pub id: Option<i64>,
+    pub quote_id: Option<i64>,
+    pub position: i64,
+    pub description: String,
+    pub quantity: i64,
+    /// Unit code: piece, g, kg, ml, l, m, cm or hour.
+    pub unit: String,
+    pub unit_price_cents: i64,
+    pub cost_cents: i64,
+    pub print_id: Option<i64>,
+}
+
+impl QuoteItem {
+    pub fn line_total_cents(&self) -> i64 {
+        self.unit_price_cents * self.quantity.max(1)
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Quote {
+    pub id: Option<i64>,
+    pub quote_number: String,
+    pub client_id: Option<i64>,
+    pub title: String,
+    pub status: String,
+    pub quote_date: String,
+    pub valid_until: String,
+    pub notes: String,
+    pub vat_rate_bp: i64,
+    pub vat_inclusive: bool,
+    pub subtotal_cents: i64,
+    pub total_cents: i64,
+    pub order_id: Option<i64>,
+    pub pdf_path: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub client_name: String,
+    pub items: Vec<QuoteItem>,
+}
+
+impl Quote {
+    pub fn vat_breakdown(&self) -> (i64, i64, i64) {
+        vat_breakdown(self.total_cents, self.vat_rate_bp, self.vat_inclusive)
+    }
+
+    pub fn status_label(&self, lang: crate::i18n::Lang) -> &'static str {
+        match self.status.as_str() {
+            "sent" => lang.pick("Verzonden", "Sent"),
+            "accepted" => lang.pick("Akkoord", "Accepted"),
+            "rejected" => lang.pick("Afgewezen", "Rejected"),
+            "expired" => lang.pick("Verlopen", "Expired"),
+            _ => lang.pick("Concept", "Draft"),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct OrderItem {
+    pub id: Option<i64>,
+    pub order_id: Option<i64>,
+    pub position: i64,
+    pub description: String,
+    pub quantity: i64,
+    /// Unit code: piece, g, kg, ml, l, m, cm or hour.
+    pub unit: String,
+    pub unit_price_cents: i64,
+    pub cost_cents: i64,
+    pub print_id: Option<i64>,
+}
+
+impl OrderItem {
+    pub fn line_total_cents(&self) -> i64 {
+        self.unit_price_cents * self.quantity.max(1)
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Order {
+    pub id: Option<i64>,
+    pub order_number: String,
+    pub client_id: Option<i64>,
+    pub quote_id: Option<i64>,
+    pub title: String,
+    pub status: String,
+    pub order_date: String,
+    pub deadline: String,
+    pub notes: String,
+    pub vat_rate_bp: i64,
+    pub vat_inclusive: bool,
+    pub total_cents: i64,
+    pub cost_cents: i64,
+    pub invoice_id: Option<i64>,
+    pub created_at: String,
+    pub updated_at: String,
+    pub client_name: String,
+    pub invoice_number: String,
+    pub items: Vec<OrderItem>,
+}
+
+impl Order {
+    pub fn vat_breakdown(&self) -> (i64, i64, i64) {
+        vat_breakdown(self.total_cents, self.vat_rate_bp, self.vat_inclusive)
+    }
+
+    pub fn profit_cents(&self) -> i64 {
+        self.vat_breakdown().0 - self.cost_cents
+    }
+
+    pub fn status_label(&self, lang: crate::i18n::Lang) -> &'static str {
+        match self.status.as_str() {
+            "in_progress" => lang.pick("In uitvoering", "In progress"),
+            "ready" => lang.pick("Klaar", "Ready"),
+            "delivered" => lang.pick("Geleverd", "Delivered"),
+            "invoiced" => lang.pick("Gefactureerd", "Invoiced"),
+            "cancelled" => lang.pick("Geannuleerd", "Cancelled"),
+            _ => lang.pick("Nieuw", "New"),
+        }
+    }
+}
+
+/// Amount excluding VAT, VAT amount and amount including VAT.
+pub fn vat_breakdown(total_cents: i64, rate_bp: i64, inclusive: bool) -> (i64, i64, i64) {
+    let rate = rate_bp.max(0);
+    if rate == 0 {
+        return (total_cents, 0, total_cents);
+    }
+    if inclusive {
+        let excl = ((total_cents as f64) * 10_000.0 / (10_000.0 + rate as f64)).round() as i64;
+        (excl, total_cents - excl, total_cents)
+    } else {
+        let vat = ((total_cents as f64) * rate as f64 / 10_000.0).round() as i64;
+        (total_cents, vat, total_cents + vat)
+    }
+}
+
+/// Totals of a set of prints for reports.
+#[derive(Clone, Debug, Default)]
+pub struct PeriodSummary {
+    pub print_count: i64,
+    pub grams: f64,
+    pub material_cents: i64,
+    pub energy_cents: i64,
+    pub machine_cents: i64,
+    pub extra_cents: i64,
+    pub custom_cents: i64,
+    pub total_cents: i64,
+    pub time_seconds: i64,
+    pub energy_kwh: f64,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct MaterialUsage {
+    pub material: String,
+    pub grams: f64,
+    pub cost_cents: i64,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ColorUsage {
+    pub color_hex: String,
+    pub material: String,
+    pub grams: f64,
+    pub cost_cents: i64,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct PrinterUsage {
+    pub printer_name: String,
+    pub print_count: i64,
+    pub time_seconds: i64,
+    pub energy_kwh: f64,
+    pub energy_cents: i64,
+    pub material_cents: i64,
+    pub total_cents: i64,
 }
 
 #[derive(Clone, Debug, Default)]

@@ -98,16 +98,19 @@ pub fn recalculate_job(job: &mut crate::models::PrintJob, settings: &CostSetting
             if filament.price_set { filament.price_per_kg_cents } else { 0 },
         ));
     }
+    let fixed_extra = job.extra_cost_cents.max(0);
     let breakdown = calculate(
         &pairs,
         job.print_time_seconds,
-        &CostSettings { extra_cost_cents: job.extra_cost_cents, ..settings.clone() },
+        &CostSettings { extra_cost_cents: fixed_extra, ..settings.clone() },
     );
     job.material_cost_cents = breakdown.material_cents;
     job.energy_cost_cents = breakdown.energy_cents;
     job.machine_cost_cents = breakdown.machine_cents;
-    job.extra_cost_cents = breakdown.extra_cents;
-    job.total_cost_cents = breakdown.total_cents;
+    job.extra_cost_cents = fixed_extra;
+    // Custom cost items are actual costs linked to this print. They are always
+    // added, independent of the optional fixed "other costs" switch.
+    job.total_cost_cents = breakdown.total_cents + job.custom_cost_cents.max(0);
     job.energy_kwh = breakdown.energy_kwh;
     job.electricity_price_cents_per_kwh = settings.electricity_price_cents_per_kwh;
     job.printer_power_watts = settings.printer_power_watts;
@@ -124,6 +127,7 @@ pub struct CombinedTotals {
     pub energy_cents: i64,
     pub machine_cents: i64,
     pub extra_cents: i64,
+    pub custom_cents: i64,
     pub total_cents: i64,
 }
 
@@ -159,7 +163,10 @@ pub fn combine(
         if include_extra {
             totals.extra_cents += job.extra_cost_cents * copies;
         }
-        totals.total_cents += material * copies + totals_extra(job, copies, include_electricity, include_machine, include_extra);
+        let custom = job.custom_cost_cents.max(0) * copies;
+        totals.custom_cents += custom;
+        totals.extra_cents += custom;
+        totals.total_cents += material * copies + custom + totals_extra(job, copies, include_electricity, include_machine, include_extra);
     }
     totals
 }
@@ -204,7 +211,8 @@ pub fn invoice_item_from_print(
     } * copies;
     let energy = if include_electricity { job.energy_cost_cents * copies } else { 0 };
     let machine = if include_machine { job.machine_cost_cents * copies } else { 0 };
-    let extra = if include_extra { job.extra_cost_cents * copies } else { 0 };
+    let custom = job.custom_cost_cents.max(0) * copies;
+    let extra = (if include_extra { job.extra_cost_cents * copies } else { 0 }) + custom;
 
     let payload: Vec<serde_json::Value> = job
         .filaments

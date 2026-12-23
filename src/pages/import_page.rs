@@ -22,7 +22,7 @@ impl App {
                 "Add sliced 3MF files to calculate costs",
             ),
             |ui| {
-                if theme::secondary(ui, &pal, self.t("Open Incoming", "Open Incoming")).clicked() {
+                if theme::secondary(ui, &pal, self.lang.tr("Open Incoming")).clicked() {
                     open_incoming = true;
                 }
                 if theme::primary(ui, &pal, self.t("Bestand kiezen", "Choose file")).clicked() {

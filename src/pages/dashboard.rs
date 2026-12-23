@@ -67,11 +67,15 @@ struct Metric {
 fn metrics_band(app: &App, ui: &mut egui::Ui, pal: &theme::Palette) {
     let outer = ui.available_width().max(220.0);
     let inner = (outer - 2.0).max(200.0);
+    let open_words = if app.open_count == 1 {
+        app.t("open print", "open print")
+    } else {
+        app.t("open prints", "open prints")
+    };
     let open_hint = format!(
-        "{} {} {}  \u{00b7}  {} {}",
+        "{} {}  \u{00b7}  {} {}",
         app.open_count,
-        app.t("open", "open"),
-        app.print_word(app.open_count),
+        open_words,
         app.stats.selected_count,
         app.t("geselecteerd", "selected")
     );
@@ -200,7 +204,7 @@ fn paint_metric(
         egui::Align2::LEFT_TOP,
         value,
         FontId::new(value_size, theme::bold()),
-        pal.ink,
+        pal.ink_text(),
     );
     let hint = fit_text(painter, &metric.hint, 11.0, FontFamily::Proportional, max_w);
     painter.text(
@@ -305,7 +309,7 @@ fn chart_column_inner(
                 theme::constrain_width(ui, (width - 2.0 * pad).max(120.0));
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
-                        theme::heading(ui, app.t("Kosten per maand", "Cost per month"), 15.5, pal.ink);
+                        theme::heading(ui, app.t("Kosten per maand", "Cost per month"), 15.5, pal.ink_text());
                         ui.label(
                             RichText::new(app.t(
                                 "Materiaal, stroom en machine \u{00b7} laatste 6 maanden",
@@ -322,7 +326,7 @@ fn chart_column_inner(
                             ))
                             .size(19.0)
                             .family(theme::bold())
-                            .color(pal.ink),
+                            .color(pal.ink_text()),
                         );
                         ui.add_space(8.0);
                         ui.label(
@@ -370,7 +374,7 @@ fn actions_column_inner(
             ui.vertical(|ui| {
                 let content_w = (width - 2.0 * pad).max(140.0);
                 theme::constrain_width(ui, content_w);
-                theme::heading(ui, app.t("Snelle acties", "Quick actions"), 15.5, pal.ink);
+                theme::heading(ui, app.t("Snelle acties", "Quick actions"), 15.5, pal.ink_text());
                 ui.label(
                     RichText::new(app.t("Direct verder werken", "Continue right away"))
                         .size(11.0)
@@ -534,7 +538,7 @@ fn action_tile(
             egui::Align2::LEFT_TOP,
             title_text,
             title_font,
-            pal.ink,
+            pal.ink_text(),
         );
         let sub_text = fit_text(painter, subtitle, 10.5, FontFamily::Proportional, text_w);
         painter.text(
@@ -575,7 +579,7 @@ fn action_tile(
             egui::Align2::LEFT_TOP,
             title_text,
             FontId::new(12.2, theme::bold()),
-            if hovered { pal.accent_dark } else { pal.ink },
+            if hovered { pal.accent_dark } else { pal.ink_text() },
         );
         let sub_text = fit_text(painter, subtitle, 10.4, FontFamily::Proportional, max_w);
         painter.text(
@@ -604,7 +608,7 @@ fn recent_panel(
             theme::constrain_width(ui, inner);
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
-                    theme::heading(ui, app.t("Recente prints", "Recent prints"), 16.0, pal.ink);
+                    theme::heading(ui, app.t("Recente prints", "Recent prints"), 16.0, pal.ink_text());
                     ui.label(
                         RichText::new(app.t(
                             "De laatst toegevoegde printbestanden",
@@ -721,10 +725,7 @@ fn recent_card(
     let text_x = thumb_rect.right() + 14.0;
     let right = rect.right() - 14.0;
     let text_w = (right - text_x).max(80.0);
-    let status_text = match lang {
-        Lang::Nl => status_label(&job.status),
-        Lang::En => status_label_en(&job.status),
-    };
+    let status_text = crate::i18n::status_text(lang, &job.status);
     let pill_w = paint_status_pill(painter, pal, right, rect.top() + 12.0, &job.status, status_text);
     let title_w = (text_w - pill_w - 8.0).max(60.0);
     let title = fit_text(painter, &job.name, 14.0, theme::bold(), title_w);
@@ -733,7 +734,7 @@ fn recent_card(
         egui::Align2::LEFT_TOP,
         title,
         FontId::new(14.0, theme::bold()),
-        pal.ink,
+        pal.ink_text(),
     );
     let meta = job_meta(job, lang);
     let meta_fit = fit_text(painter, &meta, 11.0, FontFamily::Proportional, text_w);
@@ -744,10 +745,7 @@ fn recent_card(
         FontId::new(11.0, FontFamily::Proportional),
         pal.muted,
     );
-    let open_text = match lang {
-        Lang::Nl => "Openen  \u{2192}",
-        Lang::En => "Open  \u{2192}",
-    };
+    let open_text = lang.pick("Openen  \u{2192}", "Open  \u{2192}");
     painter.text(
         egui::pos2(text_x, rect.top() + 66.0),
         egui::Align2::LEFT_TOP,
@@ -756,14 +754,14 @@ fn recent_card(
         pal.accent_dark,
     );
     let cost = format::money(job.effective_total_cost_cents());
-    let cost_galley = painter.layout_no_wrap(cost, FontId::new(15.0, theme::bold()), pal.ink);
+    let cost_galley = painter.layout_no_wrap(cost, FontId::new(15.0, theme::bold()), pal.ink_text());
     painter.galley(
         egui::pos2(
             right - cost_galley.size().x,
             rect.top() + 63.0,
         ),
         cost_galley,
-        pal.ink,
+        pal.ink_text(),
     );
     response
 }
@@ -803,10 +801,7 @@ fn job_meta(job: &PrintJob, lang: Lang) -> String {
         parts.push(format::grams(job.total_grams));
     }
     if job.print_time_seconds > 0 {
-        parts.push(match lang {
-            Lang::Nl => format::duration(job.print_time_seconds),
-            Lang::En => format::duration_en(job.print_time_seconds),
-        });
+        parts.push(format::duration_for(job.print_time_seconds, lang));
     }
     if !job.materials_summary.trim().is_empty() {
         let first = job.materials_summary.split(',').next().unwrap_or("").trim();
@@ -850,14 +845,15 @@ fn month_chart(
             ),
         );
         let value = (max_value as f32 * share) as i64;
+        let symbol = format::current_currency().symbol();
         let label = if !has_data {
             String::new()
         } else if value >= 100_000 {
-            format!("\u{20ac} {:.0}k", value as f32 / 100_000.0)
+            format!("{symbol} {:.0}k", value as f32 / 100_000.0)
         } else if max_value < 1000 {
-            format!("\u{20ac} {:.2}", value as f32 / 100.0)
+            format!("{symbol} {:.2}", value as f32 / 100.0)
         } else {
-            format!("\u{20ac} {:.0}", value as f32 / 100.0)
+            format!("{symbol} {:.0}", value as f32 / 100.0)
         };
         painter.text(
             egui::pos2(rect.left(), y),
@@ -938,7 +934,7 @@ fn month_chart(
                     egui::Align2::CENTER_BOTTOM,
                     label,
                     FontId::new(9.6, theme::bold()),
-                    pal.ink,
+                    pal.ink_text(),
                 );
             }
         } else {
@@ -962,7 +958,7 @@ fn month_chart(
                     FontFamily::Proportional
                 },
             ),
-            if is_last { pal.ink } else { pal.muted },
+            if is_last { pal.ink_text() } else { pal.muted },
         );
     }
     if !has_data {
@@ -999,7 +995,7 @@ fn first_steps(
                         "Your first statement in three steps",
                     ),
                     15.0,
-                    pal.ink,
+                    pal.ink_text(),
                 );
                 ui.label(
                     RichText::new(app.t(
@@ -1066,7 +1062,7 @@ fn first_steps(
                                             RichText::new(*title)
                                                 .size(12.5)
                                                 .family(theme::bold())
-                                                .color(pal.ink),
+                                                .color(pal.ink_text()),
                                         );
                                     });
                                     ui.add(

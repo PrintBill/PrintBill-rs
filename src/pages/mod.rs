@@ -1,8 +1,12 @@
+pub mod business;
 pub mod dashboard;
+pub mod extra_modals;
 pub mod filaments;
 pub mod import_page;
 pub mod invoices;
 pub mod modals;
 pub mod prints;
 pub mod projects;
+pub mod reports;
 pub mod settings_page;
+pub mod widgets;

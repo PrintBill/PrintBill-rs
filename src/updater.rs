@@ -166,7 +166,7 @@ impl ReleaseInfo {
     pub fn notes(&self, lang: Lang) -> &[String] {
         match lang {
             Lang::Nl => &self.notes.nl,
-            Lang::En => &self.notes.en,
+            _ => &self.notes.en,
         }
     }
 }

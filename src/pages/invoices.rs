@@ -134,39 +134,42 @@ impl App {
                                                     name
                                                 }
                                             };
-                                            ui.label(
-                                                RichText::new(format!(
-                                                    "{}  \u{00b7}  {}",
-                                                    customer,
-                                                    format::date(&invoice.created_at)
-                                                ))
-                                                .size(11.0)
-                                                .color(pal.muted),
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(format!(
+                                                        "{}  \u{00b7}  {}",
+                                                        customer,
+                                                        format::date(&invoice.created_at)
+                                                    ))
+                                                    .size(11.0)
+                                                    .color(pal.muted),
+                                                )
+                                                .truncate(),
                                             );
                                         });
                                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                                            ui.vertical(|ui| {
-                                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                                                    invoice_status(ui, &pal, &invoice.status, app.lang);
-                                                });
-                                                ui.add_space(8.0);
-                                                ui.label(
-                                                    RichText::new(format::money(invoice.total_cents))
-                                                        .size(14.0)
-                                                        .family(theme::bold())
-                                                        .color(if is_open { pal.accent_dark } else { pal.text }),
-                                                );
-                                                ui.label(
-                                                    RichText::new(format!(
-                                                        "{} {}",
-                                                        invoice.print_count,
-                                                        app.print_word(invoice.print_count)
-                                                    ))
-                                                    .size(10.5)
-                                                    .color(pal.muted),
-                                                );
-                                            });
+                                            ui.label(
+                                                RichText::new(format::money(invoice.grand_total_cents()))
+                                                    .size(14.0)
+                                                    .family(theme::bold())
+                                                    .color(if is_open { pal.accent_dark } else { pal.text }),
+                                            );
                                         });
+                                    });
+                                    ui.add_space(6.0);
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
+                                        invoice_status(ui, &pal, &invoice.status, app.lang);
+                                        payment_badge(ui, &pal, invoice, app.lang);
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "{} {}",
+                                                invoice.print_count,
+                                                app.print_word(invoice.print_count)
+                                            ))
+                                            .size(10.5)
+                                            .color(pal.muted),
+                                        );
                                     });
                                 })
                                 .response
@@ -278,6 +281,7 @@ impl App {
         let mut edit = false;
         let mut duplicate = false;
         let mut remove = false;
+        let mut edit_payment = false;
 
         let card_w = outer_width.max(240.0);
         let content_w = (card_w - 2.0).max(200.0);
@@ -392,7 +396,7 @@ impl App {
                                                 .color(pal.sidebar_muted),
                                         );
                                         ui.label(
-                                            RichText::new(format::money(invoice.total_cents))
+                                            RichText::new(format::money(invoice.grand_total_cents()))
                                                 .size(26.0)
                                                 .family(theme::bold())
                                                 .color(pal.sidebar_text),
@@ -443,7 +447,7 @@ impl App {
                                         },
                                     );
                                     if compact_header {
-                                        info_block(ui, pal, self.t("Totaal", "Total"), &format::money(invoice.total_cents));
+                                        info_block(ui, pal, self.t("Totaal", "Total"), &format::money(invoice.grand_total_cents()));
                                     }
                                 });
                             });
@@ -456,7 +460,11 @@ impl App {
                                     RichText::new(format!(
                                         "{} {}",
                                         invoice.items.len(),
-                                        self.t("regels", "lines")
+                                        if invoice.items.len() == 1 {
+                                            self.t("regel", "line")
+                                        } else {
+                                            self.t("regels", "lines")
+                                        }
                                     ))
                                     .size(11.0)
                                     .color(pal.muted),
@@ -513,7 +521,7 @@ impl App {
                         ui.add_space(10.0);
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
-                            if theme::primary(ui, pal, self.t("Open PDF", "Open PDF")).clicked() {
+                            if theme::primary(ui, pal, self.lang.tr("Open PDF")).clicked() {
                                 open_pdf = true;
                             }
                             if theme::secondary(ui, pal, self.t("PDF opnieuw", "Regenerate PDF")).clicked() {
@@ -524,6 +532,9 @@ impl App {
                             }
                             if theme::secondary(ui, pal, self.t("Dupliceren", "Duplicate")).clicked() {
                                 duplicate = true;
+                            }
+                            if theme::secondary(ui, pal, self.t("Betaling", "Payment")).clicked() {
+                                edit_payment = true;
                             }
                             if theme::danger(ui, pal, self.t("Verwijderen", "Delete")).clicked() {
                                 remove = true;
@@ -576,6 +587,10 @@ impl App {
                 }
             }
         }
+        if edit_payment {
+            self.editor_error = None;
+            self.payment_editor = Some(invoice.clone());
+        }
         if remove {
             if let Some(id) = invoice.id {
                 self.confirm = Some(ConfirmAction::DeleteInvoice(id));
@@ -602,6 +617,25 @@ fn invoice_status_text(status: &str, lang: crate::i18n::Lang) -> &'static str {
 
 fn invoice_status(ui: &mut egui::Ui, pal: &theme::Palette, status: &str, lang: crate::i18n::Lang) {
     theme::status_badge(ui, pal, invoice_status_color(pal, status), invoice_status_text(status, lang));
+}
+
+fn payment_color(pal: &theme::Palette, invoice: &Invoice) -> Color32 {
+    match invoice.payment_label() {
+        "cancelled" => pal.muted,
+        "paid" => pal.success,
+        "partial" => pal.info,
+        _ => {
+            if invoice.is_overdue() {
+                pal.danger
+            } else {
+                pal.warning
+            }
+        }
+    }
+}
+
+fn payment_badge(ui: &mut egui::Ui, pal: &theme::Palette, invoice: &Invoice, lang: crate::i18n::Lang) {
+    theme::status_badge(ui, pal, payment_color(pal, invoice), invoice.payment_label_for(lang));
 }
 
 fn lift_on_dark(color: Color32) -> Color32 {
@@ -788,10 +822,16 @@ fn totals_block(
             if invoice.include_machine {
                 total_line(ui, pal, app.t("Machine", "Machine"), invoice.machine_cost_cents);
             }
-            if invoice.include_extra {
+            if invoice.include_extra || invoice.extra_cost_cents > 0 {
                 total_line(ui, pal, app.t("Overig", "Other"), invoice.extra_cost_cents);
             }
-            ui.add_space(8.0);
+            let (excl, vat, incl) = invoice.vat_breakdown();
+            if invoice.vat_rate_bp > 0 {
+                total_line(ui, pal, &format!("{} ({:.2}%)", app.t("Exclusief btw", "Excluding VAT"), invoice.vat_rate_bp as f64 / 100.0), excl);
+                total_line(ui, pal, &format!("{} ({:.2}%)", app.t("Btw", "VAT"), invoice.vat_rate_bp as f64 / 100.0), vat);
+                ui.add_space(4.0);
+            }
+            ui.add_space(6.0);
             egui::Frame::none()
                 .fill(pal.ink)
                 .rounding(7.0)
@@ -807,7 +847,7 @@ fn totals_block(
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.label(
-                                RichText::new(format::money(invoice.total_cents))
+                                RichText::new(format::money(incl))
                                     .size(18.0)
                                     .family(theme::bold())
                                     .color(pal.sidebar_text),
@@ -815,6 +855,32 @@ fn totals_block(
                         });
                     });
                 });
+            ui.add_space(10.0);
+            let payment_color = payment_color(pal, invoice);
+            ui.horizontal(|ui| {
+                theme::status_badge(ui, pal, payment_color, invoice.payment_label_for(app.lang));
+            });
+            if invoice.payment_status != "cancelled" {
+                ui.add_space(3.0);
+                if invoice.due_date.trim().is_empty() {
+                    ui.label(RichText::new(format!("{}: {}", app.t("Vervaldatum", "Due date"), "-")).size(10.8).color(pal.muted));
+                } else {
+                    let due = format::date(&invoice.due_date);
+                    let label = if invoice.is_overdue() {
+                        format!("{}: {} ({})", app.t("Vervaldatum", "Due date"), due, app.t("vervallen", "overdue"))
+                    } else {
+                        format!("{}: {}", app.t("Vervaldatum", "Due date"), due)
+                    };
+                    ui.add(egui::Label::new(RichText::new(label).size(10.8).color(payment_color)).wrap());
+                }
+                if invoice.outstanding_cents() > 0 && invoice.amount_paid_cents > 0 {
+                    total_line(ui, pal, app.t("Betaald", "Paid"), invoice.amount_paid_cents);
+                    total_line(ui, pal, app.t("Openstaand", "Outstanding"), invoice.outstanding_cents());
+                }
+            }
+            if !invoice.paid_date.trim().is_empty() {
+                ui.label(RichText::new(format!("{}: {}", app.t("Betaald op", "Paid on"), format::date(&invoice.paid_date))).size(10.8).color(pal.muted));
+            }
         });
 }
 

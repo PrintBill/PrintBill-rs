@@ -78,14 +78,27 @@ choose to install it.
 - **Verified downloads.** The Windows installer is downloaded only after you
   click **Update now**. Its size and SHA-256 digest come from the GitHub release
   API and are checked before installation starts.
-- English and Dutch interface. The PDF follows the interface language,
-  including the file name.
+- **Five interface languages:** Dutch, English, French, German and Spanish,
+  including dialogs, validation, error messages and PDFs.
+- **Business workflow:** clients, quotes and orders with units per line (piece,
+  gram, kilogram, millilitre, litre, metre, centimetre and hour), quote PDFs,
+  conversion to orders and statements, and safe archiving of clients.
+- **Payment status per statement:** open, partially paid, paid or cancelled,
+  with paid amount and paid date stored separately from the generated PDF.
+  **Settle** completes the statement without changing its payment status.
+- **Print farm:** view, add and remove printers directly in PrintFarm. Removing a
+  printer or electricity profile keeps the cost snapshot of existing prints.
+- **Visual filament colours:** colour swatches with colour names in the app,
+  PDFs and reports. CSV exports keep the colour code as text.
+- **Safe deletion:** electricity profiles, printers and clients can be removed
+  with confirmation; profiles linked to printers and clients linked to documents
+  can be archived so history stays intact.
 - Windows installer and uninstaller, with a choice to keep or delete your data.
 
 ## Install
 
 1. Open the [latest release](https://github.com/PrintBill/PrintBill-rs/releases/latest).
-2. Download `PrintBill-Setup-1.4.0.exe`.
+2. Download `PrintBill-Setup-1.6.0.exe`.
 3. Start the installer. The default program folder is
    `C:\Program Files\PrintBill`.
 4. Finish the installation and start PrintBill.
@@ -129,7 +142,7 @@ target\release\printbill.exe
 ```
 
 The executable is `target\release\printbill.exe`. The icon and the version
-information (1.4.0.0) are added by `build.rs` and come from the Cargo version.
+information (1.6.0.0) are added by `build.rs` and come from the Cargo version.
 
 For a separate test folder:
 
@@ -159,7 +172,7 @@ installer\build_installer.bat
 
 It builds the release executable, copies only the program and licence files to
 `dist\PrintBillRust`, and compiles `installer\PrintBill.iss` with Inno Setup 6.
-The result is `dist\PrintBill-Setup-1.4.0.exe`.
+The result is `dist\PrintBill-Setup-1.6.0.exe`.
 
 The build fails if a database file or a `Database` folder is found in the
 staging folder, so test data cannot end up in a public installer.
@@ -181,7 +194,7 @@ new version available to all users:
 2. Build the installer. The asset name must be
    `PrintBill-Setup-<version>.exe`.
 3. Create a published (not draft, not pre-release) GitHub release. The
-   existing workflow uses tag `v1`; semantic tags such as `v1.4.0` also work.
+   existing workflow uses tag `v1`; semantic tags such as `v1.6.0` also work.
    Upload the installer as an asset.
 
 GitHub adds a `sha256:` digest to the uploaded asset. PrintBill reads that digest
@@ -194,7 +207,9 @@ for future releases.
 ## Project structure
 
 - `src/models.rs` - database models
-- `src/db.rs` - SQLite schema (v8), queries and backups
+- `src/db.rs`, `src/db_more.rs` - SQLite schema (v10), queries, migrations and backups
+- `src/translations.rs`, `src/error_translations.rs` - central translations for all five languages
+- `src/reports_pdf.rs`, `src/updater.rs` - report PDF export and verified GitHub updates
 - `src/paths.rs` - data folder, migration and install markers
 - `src/three_mf.rs` - 3MF parser
 - `src/import.rs` - incoming folder, profiles and plates
@@ -272,4 +287,4 @@ Designed and built by the PrintBill contributors.
 - Fonts: DejaVu Sans.
 - Logo: PrintBill.
 
-Version: **1.4.0**
+Version: **1.6.0**

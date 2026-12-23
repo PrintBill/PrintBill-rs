@@ -1,8 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod app_more;
 mod calc;
 mod db;
+mod db_more;
 mod format;
 mod i18n;
 mod import;
@@ -10,6 +12,7 @@ mod models;
 mod pages;
 mod paths;
 mod pdf;
+mod reports_pdf;
 mod settings;
 mod theme;
 mod three_mf;
@@ -159,7 +162,10 @@ fn main() {
             status: "definitief".to_string(),
             ..Default::default()
         };
-        match pdf::generate(&invoice, &items, &paths.invoices(), i18n::Lang::from_code(&settings.ui_language), &settings.pdf_profile()) {
+        invoice.language = settings.pdf_language.clone();
+        invoice.currency_code = settings.currency_code.clone();
+        format::set_context(settings.pdf_lang(), settings.currency());
+        match pdf::generate(&invoice, &items, &paths.invoices(), settings.pdf_lang(), &settings.pdf_profile()) {
             Ok(path) => {
                 invoice.pdf_path = path.display().to_string();
                 let ids: Vec<i64> = jobs.iter().filter_map(|job| job.id).collect();

@@ -705,17 +705,11 @@ fn action_strip(
 }
 
 fn duration_for(lang: Lang, seconds: i64) -> String {
-    match lang {
-        Lang::Nl => format::duration(seconds),
-        Lang::En => format::duration_en(seconds),
-    }
+    format::duration_for(seconds, lang)
 }
 
 fn status_for(lang: Lang, status: &str) -> &'static str {
-    match lang {
-        Lang::Nl => status_label(status),
-        Lang::En => status_label_en(status),
-    }
+    crate::i18n::status_text(lang, status)
 }
 
 fn dark_button(ui: &mut egui::Ui, pal: &theme::Palette, text: &str, filled: bool) -> egui::Response {

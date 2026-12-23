@@ -287,10 +287,28 @@ pub fn import_file(
     }
 
     let usages = prepare_usages(db, &data, &mut warnings);
+    let printer = db.printer_for_import(&data.printer_model, settings.default_printer_id);
+    let energy_profile = printer
+        .as_ref()
+        .and_then(|p| p.electricity_profile_id)
+        .and_then(|id| db.get_electricity_profile(id))
+        .or_else(|| db.default_electricity_profile());
+    let mut cost_settings = settings.cost_settings();
+    if let Some(profile) = energy_profile.as_ref() {
+        cost_settings.electricity_price_cents_per_kwh = profile.price_cents_per_kwh.max(0);
+    }
+    if let Some(printer) = printer.as_ref() {
+        if printer.max_power_watts > 0 {
+            cost_settings.printer_power_watts = printer.max_power_watts;
+        }
+        if printer.machine_rate_cents_per_hour > 0 {
+            cost_settings.machine_rate_cents_per_hour = printer.machine_rate_cents_per_hour;
+        }
+    }
     let breakdown = calc::calculate(
         &usages.iter().map(|u| (u.grams, u.price_per_kg_cents)).collect::<Vec<_>>(),
         data.print_time_seconds,
-        &settings.cost_settings(),
+        &cost_settings,
     );
 
     let mut thumbnail_path = String::new();
@@ -304,7 +322,10 @@ pub fn import_file(
 
     let archived = archive_source(paths, source, !manual);
     let printer_model = if data.printer_model.trim().is_empty() {
-        settings.default_printer_model.clone()
+        printer
+            .as_ref()
+            .map(|p| if p.model.trim().is_empty() { p.name.clone() } else { p.model.clone() })
+            .unwrap_or_else(|| settings.default_printer_model.clone())
     } else {
         data.printer_model.trim().to_string()
     };
@@ -333,9 +354,11 @@ pub fn import_file(
         extra_cost_description: settings.extra_cost_description.clone(),
         total_cost_cents: breakdown.total_cents,
         energy_kwh: (breakdown.energy_kwh * 1_000_000.0).round() / 1_000_000.0,
-        electricity_price_cents_per_kwh: settings.electricity_price_cents_per_kwh,
-        printer_power_watts: settings.printer_power_watts,
-        machine_rate_cents_per_hour: settings.machine_rate_cents_per_hour,
+        electricity_price_cents_per_kwh: cost_settings.electricity_price_cents_per_kwh,
+        printer_power_watts: cost_settings.printer_power_watts,
+        machine_rate_cents_per_hour: cost_settings.machine_rate_cents_per_hour,
+        printer_id: printer.as_ref().and_then(|p| p.id),
+        electricity_profile_id: energy_profile.as_ref().and_then(|p| p.id),
         warnings: warnings.clone(),
         metadata: serde_json::json!({
             "bestandsnaam": name,
@@ -485,7 +508,17 @@ pub fn add_plate(
         hashes.push(serde_json::Value::String(hash.clone()));
     }
     job.metadata = metadata;
-    calc::recalculate_job(&mut job, &settings.cost_settings());
+    let mut cost_settings = settings.cost_settings();
+    if job.electricity_price_cents_per_kwh > 0 {
+        cost_settings.electricity_price_cents_per_kwh = job.electricity_price_cents_per_kwh;
+    }
+    if job.printer_power_watts > 0 {
+        cost_settings.printer_power_watts = job.printer_power_watts;
+    }
+    if job.machine_rate_cents_per_hour > 0 {
+        cost_settings.machine_rate_cents_per_hour = job.machine_rate_cents_per_hour;
+    }
+    calc::recalculate_job(&mut job, &cost_settings);
     match db.save_print(&job, &job.filaments) {
         Ok(()) => {
             let message = format!(

@@ -52,6 +52,16 @@ pub struct AppSettings {
     pub customer_postal_code: String,
     pub customer_city: String,
     pub customer_country: String,
+    /// ISO code of the displayed currency. Amounts stay in the same cents.
+    pub currency_code: String,
+    /// Language for generated PDFs, independent of the interface language.
+    pub pdf_language: String,
+    /// Default VAT rate in basis points (2100 = 21.00%).
+    pub vat_rate_bp: i64,
+    pub vat_inclusive_default: bool,
+    /// Warning threshold for filament stock in grams.
+    pub low_stock_g: f64,
+    pub default_printer_id: Option<i64>,
 }
 
 impl AppSettings {
@@ -101,7 +111,25 @@ impl AppSettings {
             customer_postal_code: String::new(),
             customer_city: String::new(),
             customer_country: String::new(),
+            currency_code: "EUR".to_string(),
+            pdf_language: "en".to_string(),
+            vat_rate_bp: 0,
+            vat_inclusive_default: false,
+            low_stock_g: 100.0,
+            default_printer_id: None,
         }
+    }
+
+    pub fn currency(&self) -> crate::format::Currency {
+        crate::format::Currency::from_code(&self.currency_code)
+    }
+
+    pub fn pdf_lang(&self) -> crate::i18n::Lang {
+        crate::i18n::Lang::from_code(if self.pdf_language.trim().is_empty() {
+            &self.ui_language
+        } else {
+            &self.pdf_language
+        })
     }
 
     pub fn is_professional(&self) -> bool {
@@ -215,6 +243,30 @@ impl AppSettings {
         text!(customer_postal_code);
         text!(customer_city);
         text!(customer_country);
+        text!(currency_code);
+        text!(pdf_language);
+        number!(vat_rate_bp);
+        flag!(vat_inclusive_default);
+        if let Some(value) = get("low_stock_g") {
+            if let Ok(parsed) = value.trim().parse::<f64>() {
+                self.low_stock_g = parsed;
+            }
+        }
+        if let Some(value) = get("default_printer_id") {
+            self.default_printer_id = value.trim().parse::<i64>().ok();
+        }
+
+        if self.currency_code.trim().is_empty() {
+            self.currency_code = "EUR".to_string();
+        }
+        if !matches!(self.currency_code.trim().to_uppercase().as_str(), "EUR" | "USD" | "GBP" | "CHF" | "CAD") {
+            self.currency_code = "EUR".to_string();
+        }
+        self.vat_rate_bp = self.vat_rate_bp.clamp(0, 10_000);
+        self.low_stock_g = self.low_stock_g.max(0.0);
+        if self.pdf_language.trim().is_empty() {
+            self.pdf_language = self.ui_language.clone();
+        }
 
         if self.import_folder.trim().is_empty() {
             self.import_folder = db_paths().incoming().display().to_string();
@@ -328,6 +380,15 @@ impl AppSettings {
         put!(customer_postal_code);
         put!(customer_city);
         put!(customer_country);
+        put!(currency_code);
+        put!(pdf_language);
+        put!(vat_rate_bp);
+        putbool!(vat_inclusive_default);
+        payload.push(("setting.low_stock_g".to_string(), self.low_stock_g.to_string()));
+        payload.push((
+            "setting.default_printer_id".to_string(),
+            self.default_printer_id.map(|v| v.to_string()).unwrap_or_default(),
+        ));
         db.set_settings(&payload)
     }
 }

@@ -458,15 +458,19 @@ impl<'a> Doc<'a> {
     fn payment_details(&self, invoice: &Invoice, top: f32) -> f32 {
         let number = invoice.document_number.trim();
         let instruction = match self.lang {
-            Lang::Nl => format!(
-                "Te betalen binnen 14 dagen, onder vermelding van factuurnummer {number}."
-            ),
-            Lang::En => format!(
-                "Payable within 14 days, stating invoice number {number}."
-            ),
+            Lang::Nl => format!("Te betalen binnen 14 dagen, onder vermelding van factuurnummer {number}."),
+            Lang::En => format!("Payable within 14 days, stating invoice number {number}."),
+            Lang::Fr => format!("À payer dans les 14 jours, en mentionnant le numéro de facture {number}."),
+            Lang::De => format!("Zahlbar innerhalb von 14 Tagen unter Angabe der Rechnungsnummer {number}."),
+            Lang::Es => format!("Pagar en un plazo de 14 días, indicando el número de factura {number}."),
         };
-        let due_date = crate::format::parse_datetime(&invoice.created_at)
-            .map(|value| (value + chrono::Duration::days(14)).format("%d-%m-%Y").to_string());
+        let due_date = if !invoice.due_date.trim().is_empty() {
+            crate::format::parse_date(&invoice.due_date)
+                .map(|d| crate::format::format_date(d, self.lang))
+        } else {
+            crate::format::parse_datetime(&invoice.created_at)
+                .map(|value| crate::format::format_date((value + chrono::Duration::days(14)).date(), self.lang))
+        };
 
         let panel_x = MARGIN;
         let panel_w = CONTENT_W;
@@ -851,10 +855,7 @@ impl<'a> Doc<'a> {
         } else {
             self.t("exemplaren", "copies")
         };
-        let time = match self.lang {
-            Lang::Nl => format::duration(item.print_time_seconds),
-            Lang::En => format::duration_en(item.print_time_seconds),
-        };
+        let time = format::duration_for(item.print_time_seconds, self.lang);
         let mut parts: Vec<String> = vec![format!("{qty} {unit}")];
         if !item.printer_model.trim().is_empty() {
             parts.push(item.printer_model.trim().to_string());
@@ -906,7 +907,8 @@ impl<'a> Doc<'a> {
             let cx = col_color + 6.2;
             if valid {
                 let color_w = (col_weight_r - 22.0) - cx;
-                let color_text = Doc::fit(&line.color, 7.8, false, color_w.max(10.0));
+                let label = format::color_label(&line.color, self.lang);
+                let color_text = Doc::fit(&label, 7.8, false, color_w.max(10.0));
                 self.text(&color_text, 7.8, cx, baseline, Ink::TEXT, false);
             } else {
                 self.text("—", 7.8, cx, baseline, Ink::MUTED, false);
@@ -931,7 +933,8 @@ impl<'a> Doc<'a> {
     fn total_rows(invoice: &Invoice) -> usize {
         1 + if invoice.include_electricity { 1 } else { 0 }
             + if invoice.include_machine { 1 } else { 0 }
-            + if invoice.include_extra { 1 } else { 0 }
+            + if invoice.include_extra || invoice.extra_cost_cents > 0 { 1 } else { 0 }
+            + if invoice.vat_rate_bp > 0 { 2 } else { 0 }
     }
 
     fn totals_height(invoice: &Invoice, compact: bool) -> f32 {
@@ -1003,10 +1006,7 @@ impl<'a> Doc<'a> {
         } else {
             printers.join(", ")
         };
-        let time = match self.lang {
-            Lang::Nl => format::duration(invoice.total_time_seconds),
-            Lang::En => format::duration_en(invoice.total_time_seconds),
-        };
+        let time = format::duration_for(invoice.total_time_seconds, self.lang);
         let cells: Vec<(&str, String)> = vec![
             (self.t("AANTAL PRINTS", "PRINTS"), invoice.print_count.to_string()),
             (self.t("TOTAAL GEWICHT", "TOTAL WEIGHT"), format::grams(invoice.total_grams)),
@@ -1025,16 +1025,21 @@ impl<'a> Doc<'a> {
             self.text(&Self::fit(value, 9.2, true, max_w), 9.2, x, value_y, Ink::NAVY, true);
         }
 
-        let mut rows: Vec<(&str, i64)> = Vec::new();
-        rows.push((self.t("Materiaalkosten", "Material costs"), invoice.material_cost_cents));
+        let mut rows: Vec<(String, i64)> = Vec::new();
+        rows.push((self.t("Materiaalkosten", "Material costs").to_string(), invoice.material_cost_cents));
         if invoice.include_electricity {
-            rows.push((self.t("Elektriciteit", "Electricity"), invoice.energy_cost_cents));
+            rows.push((self.t("Elektriciteit", "Electricity").to_string(), invoice.energy_cost_cents));
         }
         if invoice.include_machine {
-            rows.push((self.t("Machine", "Machine"), invoice.machine_cost_cents));
+            rows.push((self.t("Machine", "Machine").to_string(), invoice.machine_cost_cents));
         }
-        if invoice.include_extra {
-            rows.push((self.t("Overige kosten", "Other costs"), invoice.extra_cost_cents));
+        if invoice.include_extra || invoice.extra_cost_cents > 0 {
+            rows.push((self.t("Overige kosten", "Other costs").to_string(), invoice.extra_cost_cents));
+        }
+        let (vat_excl, vat_amount, vat_incl) = invoice.vat_breakdown();
+        if invoice.vat_rate_bp > 0 {
+            rows.push((format!("{} ({:.2}%)", self.t("Exclusief btw", "Excluding VAT"), invoice.vat_rate_bp as f64 / 100.0), vat_excl));
+            rows.push((format!("{} ({:.2}%)", self.t("Btw", "VAT"), invoice.vat_rate_bp as f64 / 100.0), vat_amount));
         }
         let label_x = MARGIN + CONTENT_W * 0.52;
         let row_start = strip_bottom - if compact { 4.4 } else { 6.4 };
@@ -1059,7 +1064,7 @@ impl<'a> Doc<'a> {
             true,
         );
         self.right(
-            &format::money(invoice.total_cents),
+            &format::money(vat_incl),
             12.5,
             RIGHT - 7.0,
             bar_bottom + 3.8,
@@ -1083,7 +1088,7 @@ impl<'a> Doc<'a> {
             Ink::MUTED,
             true,
         );
-        let amount = format::money(invoice.total_cents);
+        let amount = format::money(invoice.grand_total_cents());
         let amount_size = 17.0;
         let amount_w = Doc::width(&amount, amount_size, true);
         let area_center = MARGIN + 88.0;
@@ -1178,6 +1183,9 @@ pub fn generate(
     let word = match lang {
         Lang::Nl => "kostenafrekening",
         Lang::En => "cost-statement",
+        Lang::Fr => "releve-de-couts",
+        Lang::De => "kostenabrechnung",
+        Lang::Es => "estado-de-costes",
     };
     let mut target = export_dir.join(format!("{}_{}{}.pdf", invoice.document_number, word, slug));
     let mut counter = 1;
@@ -1192,7 +1200,17 @@ pub fn generate(
     let title = match lang {
         Lang::Nl => "PrintBill kostenafrekening",
         Lang::En => "PrintBill cost statement",
+        Lang::Fr => "PrintBill relevé de coûts",
+        Lang::De => "PrintBill Kostenabrechnung",
+        Lang::Es => "PrintBill estado de costes",
     };
+    let previous_format = format::context();
+    let pdf_currency = if invoice.currency_code.trim().is_empty() {
+        previous_format.currency
+    } else {
+        format::Currency::from_code(&invoice.currency_code)
+    };
+    format::set_context(lang, pdf_currency);
     let (pdf, page, layer) = PdfDocument::new(title, Mm(PAGE_W), Mm(PAGE_H), "Inhoud");
     let regular = pdf
         .add_external_font(Cursor::new(&include_bytes!("../assets/fonts/DejaVuSans.ttf")[..]))
@@ -1416,9 +1434,12 @@ pub fn generate(
     }
 
     let file = File::create(&target).map_err(|e| format!("De PDF kon niet worden gemaakt: {e}"))?;
-    doc.pdf
+    let saved = doc
+        .pdf
         .save(&mut BufWriter::new(file))
-        .map_err(|e| format!("De PDF kon niet worden opgeslagen: {e}"))?;
+        .map_err(|e| format!("De PDF kon niet worden opgeslagen: {e}"));
+    format::set_context(previous_format.lang, previous_format.currency);
+    saved?;
     Ok(target)
 }
 

@@ -249,12 +249,15 @@ impl App {
             let code = self.settings_draft.ui_language.clone();
             let payload = vec![
                 ("setting.ui_language".to_string(), code.clone()),
+                ("setting.pdf_language".to_string(), code.clone()),
                 ("setting.first_run_done".to_string(), "1".to_string()),
             ];
             match self.db.set_settings(&payload) {
                 Ok(()) => {
                     self.settings.ui_language = code.clone();
                     self.settings_draft.ui_language = code.clone();
+                    self.settings.pdf_language = code.clone();
+                    self.settings_draft.pdf_language = code.clone();
                     self.lang = Lang::from_code(&code);
                     self.first_run = false;
                 }
@@ -271,6 +274,7 @@ impl App {
             || self.invoice_edit.is_some()
             || self.wizard.is_some()
             || self.confirm.is_some()
+            || self.extra_modals_visible()
         {
             theme::dim_background(ctx);
         }
@@ -280,6 +284,7 @@ impl App {
         self.project_editor_modal(ctx);
         self.invoice_edit_modal(ctx);
         self.wizard_modal(ctx);
+        self.extra_modals(ctx);
         self.confirm_modal(ctx);
     }
 
@@ -288,6 +293,16 @@ impl App {
         let pal = self.pal.clone();
         let projects = self.projects.clone();
         let settings = self.settings.clone();
+        let printers = self.db.list_printers(true);
+        let energy_profiles = self.energy_profiles.clone();
+        let job_custom_costs: Vec<crate::models::CustomCost> = self
+            .custom_costs
+            .iter()
+            .filter(|c| c.print_id == editor.job.id)
+            .cloned()
+            .collect();
+        let job_cost_settings = self.cost_settings_for_job(&editor.job);
+        let currency_suffix = format::current_currency().symbol().to_string();
         let mut close = false;
         let mut save = false;
         let mut add_plate = false;
@@ -361,12 +376,49 @@ impl App {
                     ui.add_space(8.0);
                     ui.horizontal_wrapped(|ui| {
                         ui.vertical(|ui| {
-                            theme::small_label(ui, self.t("Printermodel", "Printer model"), &pal);
-                            ui.add(
-                                egui::TextEdit::singleline(&mut editor.job.printer_model)
-                                    .desired_width(260.0)
-                                    .margin(Vec2::new(9.0, 7.0)),
-                            );
+                            theme::small_label(ui, self.t("Printer", "Printer"), &pal);
+                            let current_name = editor
+                                .job
+                                .printer_id
+                                .and_then(|id| printers.iter().find(|p| p.id == Some(id)))
+                                .map(|p| p.name.clone())
+                                .unwrap_or_else(|| {
+                                    if editor.job.printer_model.trim().is_empty() {
+                                        self.t("Geen printer", "No printer").to_string()
+                                    } else {
+                                        editor.job.printer_model.clone()
+                                    }
+                                });
+                            egui::ComboBox::from_id_salt("print_editor_printer")
+                                .selected_text(current_name)
+                                .width(210.0)
+                                .show_ui(ui, |ui| {
+                                    let mut choice = editor.job.printer_id;
+                                    if ui.selectable_value(&mut choice, None, self.t("Geen printer", "No printer")).changed() {
+                                        editor.job.printer_id = None;
+                                    }
+                                    for printer in printers.iter() {
+                                        if let Some(id) = printer.id {
+                                            if ui.selectable_value(&mut choice, Some(id), &printer.name).changed() {
+                                                editor.job.printer_id = Some(id);
+                                                editor.job.printer_model = if printer.model.trim().is_empty() { printer.name.clone() } else { printer.model.clone() };
+                                                editor.job.electricity_profile_id = printer.electricity_profile_id;
+                                                if printer.max_power_watts > 0 {
+                                                    editor.job.printer_power_watts = printer.max_power_watts;
+                                                }
+                                                if printer.machine_rate_cents_per_hour > 0 {
+                                                    editor.job.machine_rate_cents_per_hour = printer.machine_rate_cents_per_hour;
+                                                }
+                                                if let Some(profile) = printer.electricity_profile_id.and_then(|pid| energy_profiles.iter().find(|p| p.id == Some(pid))) {
+                                                    editor.job.electricity_price_cents_per_kwh = profile.price_cents_per_kwh;
+                                                }
+                                            }
+                                        }
+                                    }
+                                });
+                            if !editor.job.printer_model.trim().is_empty() && editor.job.printer_id.is_none() {
+                                ui.label(RichText::new(&editor.job.printer_model).size(9.8).color(pal.muted));
+                            }
                         });
                         ui.add_space(8.0);
                         ui.vertical(|ui| {
@@ -402,15 +454,13 @@ impl App {
                     }
                     let mut total_preview = 0i64;
                     for (index, filament) in editor.job.filaments.iter_mut().enumerate() {
-                        let color = theme::parse_hex(&filament.color_hex);
                         egui::Frame::none()
                             .fill(pal.surface_alt)
                             .rounding(10.0)
                             .inner_margin(egui::Margin::symmetric(12.0, 9.0))
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
-                                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::hover());
-                                    ui.painter().rect_filled(rect, 7.0, color);
+                                    theme::color_swatch_sized(ui, &pal, 24.0, 7.0, &filament.color_hex);
                                     ui.vertical(|ui| {
                                         ui.label(
                                             RichText::new(filament.label())
@@ -419,6 +469,10 @@ impl App {
                                                 .color(pal.text),
                                         );
                                         let mut sub = filament.profile_name.clone();
+                                        let color_name = format::color_label(&filament.color_hex, self.lang);
+                                        if color_name != "\u{2014}" {
+                                            sub = if sub.is_empty() { color_name } else { format!("{sub}  \u{00b7}  {color_name}") };
+                                        }
                                         if !filament.ams_info.is_empty() {
                                             sub = format!("{}  \u{00b7}  {}", sub, filament.ams_info);
                                         }
@@ -434,7 +488,7 @@ impl App {
                                                         .speed(0.1)
                                                         .fixed_decimals(2)
                                                         .range(0.0..=2000.0)
-                                                        .suffix(" \u{20ac}/kg"),
+                                                        .suffix(format!(" {}/kg", self.settings.currency_code)),
                                                 )
                                                 .changed()
                                             {
@@ -452,7 +506,7 @@ impl App {
                                                         .speed(0.1)
                                                         .fixed_decimals(2)
                                                         .range(0.0..=2000.0)
-                                                        .suffix(" \u{20ac}/kg"),
+                                                        .suffix(format!(" {}/kg", self.settings.currency_code)),
                                                 )
                                                 .changed()
                                                 && price > 0.0
@@ -536,7 +590,7 @@ impl App {
                                         .speed(0.05)
                                         .fixed_decimals(2)
                                         .range(0.0..=10000.0)
-                                        .suffix(" \u{20ac}"),
+                                        .suffix(format!(" {}", format::current_currency().symbol()).as_str()),
                                 )
                                 .changed()
                             {
@@ -553,6 +607,18 @@ impl App {
                             );
                         });
                     });
+                    if !job_custom_costs.is_empty() {
+                        ui.add_space(6.0);
+                        ui.label(
+                            RichText::new(format!(
+                                "{}: {}",
+                                self.t("Gekoppelde kostenposten", "Linked cost items"),
+                                job_custom_costs.iter().map(|c| format!("{} {}", c.name, format::money(c.amount_cents))).collect::<Vec<_>>().join(", ")
+                            ))
+                            .size(10.5)
+                            .color(pal.muted),
+                        );
+                    }
                     ui.add_space(8.0);
                     ui.vertical(|ui| {
                         theme::small_label(ui, self.t("Notities", "Notes"), &pal);
@@ -585,7 +651,7 @@ impl App {
                     }
 
                     // Live totals
-                    let mut cost_settings = settings.cost_settings();
+                    let mut cost_settings = job_cost_settings.clone();
                     cost_settings.extra_cost_cents = editor.job.extra_cost_cents;
                     let pairs: Vec<(f64, i64)> = editor
                         .job
@@ -601,7 +667,7 @@ impl App {
                         .inner_margin(egui::Margin::symmetric(12.0, 10.0))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                let per_copy = breakdown.total_cents;
+                                let per_copy = breakdown.total_cents + editor.job.custom_cost_cents.max(0);
                                 let copies = editor.job.quantity.max(1);
                                 ui.vertical(|ui| {
                                     theme::small_label(ui, self.t("Kosten per stuk", "Cost per copy"), &pal);
@@ -732,11 +798,12 @@ impl App {
                         .family(theme::bold())
                         .color(pal.text),
                     );
-                    ui.label(
-                        RichText::new(&editor.profile.color_hex)
-                            .size(10.0)
-                            .color(pal.muted),
-                    );
+                    let color_name = format::color_label(&editor.profile.color_hex, self.lang);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        theme::color_swatch_sized(ui, &pal, 12.0, 3.0, &editor.profile.color_hex);
+                        ui.label(RichText::new(color_name).size(10.5).color(pal.muted));
+                    });
                 });
             });
             ui.add_space(10.0);
@@ -778,7 +845,7 @@ impl App {
                             .speed(0.1)
                             .fixed_decimals(2)
                             .range(0.0..=5000.0)
-                            .suffix(" \u{20ac}"),
+                            .suffix(format!(" {}", format::current_currency().symbol()).as_str()),
                     );
                 });
                 ui.add_space(10.0);
@@ -810,6 +877,27 @@ impl App {
                             );
                         }
                     });
+                });
+            });
+            ui.add_space(10.0);
+            ui.horizontal_top(|ui| {
+                ui.vertical(|ui| {
+                    theme::small_label(ui, self.t("Status", "Status"), &pal);
+                    let options = vec![
+                        ("active".to_string(), self.t("Actief", "Active").to_string()),
+                        ("used_up".to_string(), self.t("Opgebruikt", "Used up").to_string()),
+                        ("archived".to_string(), self.t("Gearchiveerd", "Archived").to_string()),
+                    ];
+                    super::widgets::dropdown(ui, &pal, "filament_edit_status", &mut editor.profile.status, &options);
+                });
+                ui.add_space(10.0);
+                ui.vertical(|ui| {
+                    theme::small_label(ui, self.t("Aankoopdatum", "Purchase date"), &pal);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut editor.profile.purchase_date)
+                            .hint_text("YYYY-MM-DD")
+                            .desired_width(130.0),
+                    );
                 });
             });
             ui.add_space(10.0);
@@ -863,31 +951,30 @@ impl App {
     fn filament_prompt_modal(&mut self, ctx: &egui::Context) {
         let Some(mut prompt) = self.filament_prompt.take() else { return };
         let pal = self.pal.clone();
-        let title = self.t("Filamentprijs instellen", "Set filament price").to_string();
+        let title = self.t("Filament configureren", "Configure filament").to_string();
         let subtitle = self
             .t(
-                "Deze filamenten zijn nieuw of hebben nog geen prijs. Stel de prijs per kilogram in om de kosten te berekenen.",
-                "These filaments are new or have no price yet. Set the price per kilogram to calculate the costs.",
+                "Nieuwe filamenten hebben een materiaal, kleur, prijs en rolgewicht nodig. Stel ze in om de kosten correct te berekenen.",
+                "New filaments need a material, colour, price and roll weight. Set them to calculate the costs correctly.",
             )
             .to_string();
         let mut save = false;
         let mut close = false;
         let mut remove_row: Option<usize> = None;
-        modal(ctx, &pal, &title, &subtitle, 600.0, |ui| {
+        modal(ctx, &pal, &title, &subtitle, 620.0, |ui| {
             egui::ScrollArea::vertical()
-                .max_height(360.0)
+                .max_height(380.0)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     for (index, row) in prompt.rows.iter_mut().enumerate() {
-                        let color = theme::parse_hex(&row.profile.color_hex);
+                        let color = theme::swatch_fill(&row.profile.color_hex);
                         egui::Frame::none()
                             .fill(pal.surface_alt)
                             .rounding(10.0)
                             .inner_margin(egui::Margin::symmetric(12.0, 10.0))
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
-                                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
-                                    ui.painter().rect_filled(rect, 8.0, color);
+                                    theme::color_swatch_sized(ui, &pal, 30.0, 8.0, &row.profile.color_hex);
                                     ui.vertical(|ui| {
                                         ui.label(
                                             RichText::new(row.profile.display_name())
@@ -900,7 +987,7 @@ impl App {
                                             sub = format!("{}  \u{00b7}  {}", row.profile.brand, sub);
                                         }
                                         if !row.profile.color_hex.is_empty() {
-                                            sub = format!("{}  \u{00b7}  {}", sub, row.profile.color_hex);
+                                            sub = format!("{}  \u{00b7}  {}", sub, format::color_label(&row.profile.color_hex, self.lang));
                                         }
                                         ui.label(RichText::new(sub).size(9.5).color(pal.muted));
                                     });
@@ -908,43 +995,80 @@ impl App {
                                         if theme::ghost(ui, &pal, self.t("Overslaan", "Skip")).clicked() {
                                             remove_row = Some(index);
                                         }
+                                    });
+                                });
+                                ui.add_space(6.0);
+                                theme::field_row(
+                                    ui,
+                                    &pal,
+                                    &mut [
+                                        (self.t("Naam", "Name"), &mut row.profile.name, "", 1.0),
+                                        (self.t("Merk", "Brand"), &mut row.profile.brand, "", 1.0),
+                                    ],
+                                );
+                                ui.add_space(4.0);
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.vertical(|ui| {
+                                        theme::small_label(ui, self.t("Materiaal", "Material"), &pal);
+                                        ui.add(
+                                            egui::TextEdit::singleline(&mut row.profile.material)
+                                                .desired_width(130.0)
+                                                .margin(Vec2::new(9.0, 7.0)),
+                                        );
+                                    });
+                                    ui.add_space(10.0);
+                                    ui.vertical(|ui| {
+                                        theme::small_label(ui, self.t("Kleur", "Colour"), &pal);
+                                        let mut rgb = [
+                                            color.r(),
+                                            color.g(),
+                                            color.b(),
+                                        ];
+                                        if ui.color_edit_button_srgb(&mut rgb).changed() {
+                                            row.profile.color_hex =
+                                                format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]);
+                                        }
+                                        ui.label(
+                                            RichText::new(format::color_label(&row.profile.color_hex, self.lang))
+                                                .size(9.5)
+                                                .color(pal.muted),
+                                        );
+                                    });
+                                });
+                                ui.add_space(4.0);
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.vertical(|ui| {
+                                        theme::small_label(ui, self.t("Prijs per kg", "Price per kg"), &pal);
                                         ui.add(
                                             egui::DragValue::new(&mut row.price_per_kg_euro)
                                                 .speed(0.1)
                                                 .fixed_decimals(2)
                                                 .range(0.0..=2000.0)
-                                                .suffix(" \u{20ac}/kg"),
+                                                .suffix(format!(" {}/kg", self.settings.currency_code)),
                                         );
-                                        theme::small_label(ui, self.t("Prijs per kg", "Price per kg"), &pal);
                                     });
-                                });
-                                ui.add_space(4.0);
-                                ui.horizontal(|ui| {
-                                    ui.label(
-                                        RichText::new(self.t("Rolgewicht", "Roll weight"))
-                                            .size(10.0)
-                                            .color(pal.muted),
-                                    );
-                                    ui.add(
-                                        egui::DragValue::new(&mut row.roll_weight_g)
-                                            .speed(10.0)
-                                            .fixed_decimals(0)
-                                            .range(50.0..=20000.0)
-                                            .suffix(" g"),
-                                    );
-                                    let per_kg = if row.price_per_kg_euro > 0.0 {
-                                        format!(
-                                            "{} {}",
-                                            self.t("Rolprijs", "Roll price"),
+                                    ui.add_space(10.0);
+                                    ui.vertical(|ui| {
+                                        theme::small_label(ui, self.t("Rolgewicht", "Roll weight"), &pal);
+                                        ui.add(
+                                            egui::DragValue::new(&mut row.roll_weight_g)
+                                                .speed(10.0)
+                                                .fixed_decimals(0)
+                                                .range(50.0..=20000.0)
+                                                .suffix(" g"),
+                                        );
+                                    });
+                                    ui.add_space(10.0);
+                                    ui.vertical(|ui| {
+                                        theme::small_label(ui, self.t("Rolprijs", "Roll price"), &pal);
+                                        let per_kg = if row.price_per_kg_euro > 0.0 {
                                             format::money(
                                                 (row.price_per_kg_euro * row.roll_weight_g / 10.0).round() as i64
                                             )
-                                        )
-                                    } else {
-                                        self.t("Nog geen prijs", "No price yet").to_string()
-                                    };
-                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        ui.label(RichText::new(per_kg).size(9.5).color(pal.muted));
+                                        } else {
+                                            self.t("Nog geen prijs", "No price yet").to_string()
+                                        };
+                                        ui.label(RichText::new(per_kg).size(11.0).color(pal.text));
                                     });
                                 });
                             });
@@ -968,7 +1092,7 @@ impl App {
                     close = true;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if theme::primary(ui, &pal, self.t("Prijzen opslaan", "Save prices")).clicked() {
+                    if theme::primary(ui, &pal, self.t("Opslaan", "Save")).clicked() {
                         save = true;
                     }
                 });
@@ -1074,6 +1198,102 @@ impl App {
                                 });
                         });
                     });
+                    ui.add_space(8.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.vertical(|ui| {
+                            theme::small_label(ui, self.t("PDF-taal", "PDF language"), &pal);
+                            let mut language = if invoice.language.trim().is_empty() {
+                                self.settings.pdf_language.clone()
+                            } else {
+                                invoice.language.clone()
+                            };
+                            let options: Vec<(String, String)> = Lang::ALL.iter().map(|l| (l.code().to_string(), l.name().to_string())).collect();
+                            crate::pages::widgets::dropdown(ui, &pal, "invoice_language", &mut language, &options);
+                            invoice.language = language;
+                        });
+                        ui.add_space(8.0);
+                        ui.vertical(|ui| {
+                            theme::small_label(ui, self.t("Valuta", "Currency"), &pal);
+                            let mut currency = if invoice.currency_code.trim().is_empty() {
+                                self.settings.currency_code.clone()
+                            } else {
+                                invoice.currency_code.clone()
+                            };
+                            let options: Vec<(String, String)> = format::Currency::ALL.iter().map(|c| (c.code().to_string(), format!("{} - {}", c.code(), c.name(self.lang)))).collect();
+                            crate::pages::widgets::dropdown(ui, &pal, "invoice_currency", &mut currency, &options);
+                            invoice.currency_code = currency;
+                        });
+                        ui.add_space(8.0);
+                        ui.vertical(|ui| {
+                            theme::small_label(ui, self.t("Btw-tarief (%)", "VAT rate (%)"), &pal);
+                            let mut percent = invoice.vat_rate_bp as f64 / 100.0;
+                            if ui.add(egui::DragValue::new(&mut percent).speed(0.5).fixed_decimals(2).range(0.0..=100.0).suffix(" %")).changed() {
+                                invoice.vat_rate_bp = (percent * 100.0).round() as i64;
+                            }
+                        });
+                    });
+                    ui.add_space(4.0);
+                    ui.checkbox(&mut invoice.vat_inclusive, self.t("Prijzen zijn inclusief btw", "Prices include VAT"));
+                    ui.add_space(8.0);
+                    theme::small_label(ui, self.t("Betaling", "Payment"), &pal);
+                    ui.horizontal_wrapped(|ui| {
+                        for (status, label) in [
+                            ("open", self.t("Nog te betalen", "To pay")),
+                            ("partial", self.t("Gedeeltelijk betaald", "Partially paid")),
+                            ("paid", self.t("Betaald", "Paid")),
+                            ("cancelled", self.t("Geannuleerd", "Cancelled")),
+                        ] {
+                            if theme::chip(ui, &pal, label, invoice.payment_status == status).clicked() {
+                                invoice.payment_status = status.to_string();
+                                if status == "paid" {
+                                    invoice.amount_paid_cents = invoice.grand_total_cents();
+                                    if invoice.paid_date.trim().is_empty() {
+                                        invoice.paid_date = format::today_iso();
+                                    }
+                                } else if status == "open" {
+                                    invoice.amount_paid_cents = 0;
+                                    invoice.paid_date.clear();
+                                } else if status == "cancelled" {
+                                    invoice.amount_paid_cents = 0;
+                                    invoice.paid_date.clear();
+                                } else if status == "partial" {
+                                    invoice.paid_date.clear();
+                                }
+                            }
+                        }
+                    });
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.vertical(|ui| {
+                            theme::small_label(ui, self.t("Betaald bedrag", "Amount paid"), &pal);
+                            let mut paid = invoice.amount_paid_cents as f64 / 100.0;
+                            if ui.add(egui::DragValue::new(&mut paid).speed(0.5).fixed_decimals(2).range(0.0..=1000000.0).suffix(format!(" {}", format::current_currency().symbol()))).changed() {
+                                invoice.amount_paid_cents = (paid * 100.0).round() as i64;
+                            }
+                        });
+                        ui.add_space(8.0);
+                        ui.vertical(|ui| {
+                            theme::small_label(ui, self.t("Vervaldatum", "Due date"), &pal);
+                            ui.add(egui::TextEdit::singleline(&mut invoice.due_date).desired_width(120.0).hint_text("YYYY-MM-DD"));
+                        });
+                        ui.add_space(8.0);
+                        ui.vertical(|ui| {
+                            theme::small_label(ui, self.t("Betaaldatum", "Paid date"), &pal);
+                            ui.add(egui::TextEdit::singleline(&mut invoice.paid_date).desired_width(120.0).hint_text("YYYY-MM-DD"));
+                        });
+                    });
+                    let (excl, vat, incl) = invoice.vat_breakdown();
+                    ui.label(
+                        RichText::new(format!(
+                            "{}: {}   {}: {}   {}: {}",
+                            self.t("Excl. btw", "Excl. VAT"), format::money(excl),
+                            self.t("Btw", "VAT"), format::money(vat),
+                            self.t("Incl. btw", "Incl. VAT"), format::money(incl)
+                        ))
+                        .size(11.5)
+                        .family(theme::bold())
+                        .color(pal.text),
+                    );
                     if professional {
                         ui.add_space(8.0);
                         theme::small_label(ui, self.t("Klantgegevens", "Customer details"), &pal);
@@ -1171,10 +1391,13 @@ impl App {
                     .show(ui, |ui| {
                 ui.set_width(avail);
                 ui.horizontal_top(|ui| {
+                    // The two columns together must fit exactly in the modal body.
+                    ui.spacing_mut().item_spacing.x = 0.0;
                     ui.allocate_ui_with_layout(
                         Vec2::new(left_w, 0.0),
                         egui::Layout::top_down(egui::Align::Min),
                         |ui| {
+                            theme::constrain_width(ui, left_w);
                             ui.horizontal(|ui| {
                                 theme::small_label(ui, self.t("Kies prints", "Choose prints"), &pal);
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1242,67 +1465,125 @@ impl App {
                         },
                     );
                     ui.add_space(gap);
-                    ui.vertical(|ui| {
-                        theme::constrain_width(ui, right_w);
-                        {
-                                if self.settings.is_professional() {
-                                    theme::small_label(ui, self.t("Klantgegevens", "Customer details"), &pal);
-                                    ui.add_space(4.0);
-                                    customer_form_fields(
-                                        ui,
-                                        &pal,
-                                        self.lang,
-                                        &mut wizard.customer_type,
-                                        &mut wizard.customer_company_name,
-                                        &mut wizard.customer_first_name,
-                                        &mut wizard.customer_last_name,
-                                        &mut wizard.customer_address,
-                                        &mut wizard.customer_postal_code,
-                                        &mut wizard.customer_city,
-                                        &mut wizard.customer_country,
-                                    );
-                                    ui.add_space(6.0);
-                                }
-                                ui.add_space(8.0);
-                                theme::small_label(ui, self.t("Project", "Project"), &pal);
-                                ui.add_space(2.0);
-                                egui::ComboBox::from_id_salt("wizard_project")
-                            .selected_text(match wizard.project_id {
-                                Some(id) => projects
-                                    .iter()
-                                    .find(|p| p.id == Some(id))
-                                    .map(|p| p.name.clone())
-                                    .unwrap_or_else(|| self.t("Project", "Project").to_string()),
-                                None => self.t("Geen project", "No project").to_string(),
-                            })
-                            .width(ui.available_width().max(140.0))
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut wizard.project_id, None, self.t("Geen project", "No project"));
-                                for project in projects.iter() {
-                                    if let Some(id) = project.id {
-                                        ui.selectable_value(&mut wizard.project_id, Some(id), &project.name);
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(right_w, 0.0),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            theme::constrain_width(ui, right_w);
+                            if self.settings.is_professional() {
+                                theme::small_label(ui, self.t("Klantgegevens", "Customer details"), &pal);
+                                ui.add_space(4.0);
+                                customer_form_fields(
+                                    ui,
+                                    &pal,
+                                    self.lang,
+                                    &mut wizard.customer_type,
+                                    &mut wizard.customer_company_name,
+                                    &mut wizard.customer_first_name,
+                                    &mut wizard.customer_last_name,
+                                    &mut wizard.customer_address,
+                                    &mut wizard.customer_postal_code,
+                                    &mut wizard.customer_city,
+                                    &mut wizard.customer_country,
+                                );
+                                ui.add_space(6.0);
+                                let client_options: Vec<(i64, String)> = self.clients.iter().filter(|c| !c.archived).filter_map(|c| c.id.map(|id| (id, c.name.clone()))).collect();
+                                theme::small_label(ui, self.t("Gekoppelde klant (optioneel)", "Linked client (optional)"), &pal);
+                                let mut client = wizard.client_id.unwrap_or(0);
+                                let mut options = vec![(0i64, self.t("Geen klant", "No client").to_string())];
+                                options.extend(client_options);
+                                crate::pages::widgets::dropdown(ui, &pal, "wizard_client", &mut client, &options);
+                                wizard.client_id = if client == 0 { None } else { Some(client) };
+                                if let Some(chosen) = wizard.client_id.and_then(|id| self.clients.iter().find(|c| c.id == Some(id))) {
+                                    wizard.customer_type = "company".to_string();
+                                    wizard.customer_company_name = chosen.name.clone();
+                                    wizard.customer_address = chosen.address.clone();
+                                    wizard.customer_postal_code = chosen.postal_code.clone();
+                                    wizard.customer_city = chosen.city.clone();
+                                    wizard.customer_country = chosen.country.clone();
+                                    if let Some((first, rest)) = chosen.contact_person.trim().split_once(' ') {
+                                        wizard.customer_first_name = first.to_string();
+                                        wizard.customer_last_name = rest.to_string();
+                                    } else {
+                                        wizard.customer_first_name = chosen.contact_person.trim().to_string();
+                                        wizard.customer_last_name.clear();
                                     }
                                 }
-                            });
-                        ui.add_space(8.0);
-                        theme::small_label(ui, self.t("Kostenposten", "Cost items"), &pal);
-                        ui.checkbox(&mut wizard.include_electricity, self.t("Elektriciteit", "Electricity"));
-                        ui.checkbox(&mut wizard.include_machine, self.t("Machine", "Machine"));
-                        ui.checkbox(&mut wizard.include_extra, self.t("Overige kosten", "Other costs"));
-                        ui.add_space(6.0);
-                        theme::small_label(ui, self.t("PDF-indeling", "PDF layout"), &pal);
-                        ui.horizontal(|ui| {
-                            if theme::chip(ui, &pal, self.t("Uitgebreid", "Detailed"), wizard.layout != "single_page").clicked() {
-                                wizard.layout = "multi_page".to_string();
-                            }
-                            if theme::chip(ui, &pal, self.t("Compact", "Compact"), wizard.layout == "single_page").clicked() {
-                                wizard.layout = "single_page".to_string();
-                            }
-                        });
                                 ui.add_space(6.0);
-                                theme::multiline_field(ui, self.t("Toelichting", "Notes"), &mut wizard.notes, &pal, 2);
-                        }
-                    });
+                            }
+                            // Give PDF language and VAT each half of the column so
+                            // neither control can push the other out of the modal.
+                            let cell_gap = 10.0;
+                            let cell_w = ((right_w - cell_gap) / 2.0).max(90.0);
+                            ui.horizontal_top(|ui| {
+                                ui.spacing_mut().item_spacing.x = cell_gap;
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(cell_w, 0.0),
+                                    egui::Layout::top_down(egui::Align::Min),
+                                    |ui| {
+                                        theme::constrain_width(ui, cell_w);
+                                        theme::small_label(ui, self.t("PDF-taal", "PDF language"), &pal);
+                                        let options: Vec<(String, String)> = Lang::ALL.iter().map(|l| (l.code().to_string(), l.name().to_string())).collect();
+                                        crate::pages::widgets::dropdown(ui, &pal, "wizard_pdf_lang", &mut wizard.pdf_language, &options);
+                                    },
+                                );
+                                let vat_w = (right_w - cell_gap - cell_w).max(80.0);
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(vat_w, 0.0),
+                                    egui::Layout::top_down(egui::Align::Min),
+                                    |ui| {
+                                        theme::constrain_width(ui, vat_w);
+                                        theme::small_label(ui, self.t("Btw-tarief (%)", "VAT rate (%)"), &pal);
+                                        let mut percent = wizard.vat_rate_bp as f64 / 100.0;
+                                        if ui.add(egui::DragValue::new(&mut percent).speed(0.5).fixed_decimals(2).range(0.0..=100.0).suffix(" %")).changed() {
+                                            wizard.vat_rate_bp = (percent * 100.0).round() as i64;
+                                        }
+                                    },
+                                );
+                            });
+                            if self.settings.is_professional() {
+                                ui.checkbox(&mut wizard.vat_inclusive, self.t("Prijzen zijn inclusief btw", "Prices include VAT"));
+                            }
+                            ui.add_space(8.0);
+                            theme::small_label(ui, self.t("Project", "Project"), &pal);
+                            ui.add_space(2.0);
+                            egui::ComboBox::from_id_salt("wizard_project")
+                                .selected_text(match wizard.project_id {
+                                    Some(id) => projects
+                                        .iter()
+                                        .find(|p| p.id == Some(id))
+                                        .map(|p| p.name.clone())
+                                        .unwrap_or_else(|| self.t("Project", "Project").to_string()),
+                                    None => self.t("Geen project", "No project").to_string(),
+                                })
+                                .width((right_w - 4.0).max(140.0))
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut wizard.project_id, None, self.t("Geen project", "No project"));
+                                    for project in projects.iter() {
+                                        if let Some(id) = project.id {
+                                            ui.selectable_value(&mut wizard.project_id, Some(id), &project.name);
+                                        }
+                                    }
+                                });
+                            ui.add_space(8.0);
+                            theme::small_label(ui, self.t("Kostenposten", "Cost items"), &pal);
+                            ui.checkbox(&mut wizard.include_electricity, self.t("Elektriciteit", "Electricity"));
+                            ui.checkbox(&mut wizard.include_machine, self.t("Machine", "Machine"));
+                            ui.checkbox(&mut wizard.include_extra, self.t("Overige kosten", "Other costs"));
+                            ui.add_space(6.0);
+                            theme::small_label(ui, self.t("PDF-indeling", "PDF layout"), &pal);
+                            ui.horizontal_wrapped(|ui| {
+                                if theme::chip(ui, &pal, self.t("Uitgebreid", "Detailed"), wizard.layout != "single_page").clicked() {
+                                    wizard.layout = "multi_page".to_string();
+                                }
+                                if theme::chip(ui, &pal, self.t("Compact", "Compact"), wizard.layout == "single_page").clicked() {
+                                    wizard.layout = "single_page".to_string();
+                                }
+                            });
+                            ui.add_space(6.0);
+                            theme::multiline_field(ui, self.t("Toelichting", "Notes"), &mut wizard.notes, &pal, 2);
+                        },
+                    );
                 });
                     });
 
@@ -1411,6 +1692,10 @@ impl App {
                                 .color(pal.muted),
                             );
                         });
+                    if let Some(error) = &wizard.error {
+                        ui.add_space(8.0);
+                        ui.label(RichText::new(error).size(10.5).color(pal.danger));
+                    }
                     ui.add_space(14.0);
                     ui.horizontal(|ui| {
                         if theme::secondary(ui, &pal, self.t("Terug", "Back")).clicked() {
@@ -1420,7 +1705,7 @@ impl App {
                             close = true;
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if theme::primary(ui, &pal, self.t("Rond af en markeer als betaald", "Settle and mark as paid")).clicked() {
+                            if theme::primary(ui, &pal, self.t("Rond af", "Settle")).clicked() {
                                 commit = true;
                             }
                         });
@@ -1433,6 +1718,7 @@ impl App {
             self.wizard = Some(wizard);
             self.wizard_generate();
         } else if commit {
+            self.paths.log_line("wizard: settle requested");
             self.wizard = Some(wizard);
             self.wizard_commit();
         } else if back {
@@ -1483,6 +1769,152 @@ impl App {
                 )
                 .to_string(),
             ),
+            ConfirmAction::DeleteCustomCost(_) => (
+                self.t("Kostenpost verwijderen?", "Delete cost item?").to_string(),
+                self.t(
+                    "De kostenpost wordt verwijderd en niet meer meegerekend in rapporten.",
+                    "The cost item is deleted and no longer included in reports.",
+                )
+                .to_string(),
+            ),
+            ConfirmAction::DeleteQuote(_) => (
+                self.t("Offerte verwijderen?", "Delete quote?").to_string(),
+                self.t(
+                    "De offerte en bijbehorende regels worden verwijderd. Een bestaande order blijft bestaan.",
+                    "The quote and its lines are deleted. An existing order stays in place.",
+                )
+                .to_string(),
+            ),
+            ConfirmAction::DeleteOrder(_) => (
+                self.t("Order verwijderen?", "Delete order?").to_string(),
+                self.t(
+                    "De order wordt verwijderd. Een al gemaakte afrekening blijft bestaan.",
+                    "The order is deleted. An invoice that was already created stays in place.",
+                )
+                .to_string(),
+            ),
+            ConfirmAction::DeleteElectricityProfile(id) => {
+                let printers = self.db.electricity_profile_printers(id);
+                if printers.is_empty() {
+                    (
+                        self.t("Elektriciteitsprofiel verwijderen?", "Delete electricity profile?").to_string(),
+                        self.t(
+                            "Het profiel wordt verwijderd. Bestaande prints bewaren hun eigen kosten en tarieven.",
+                            "The profile is deleted. Existing prints keep their own costs and rates.",
+                        )
+                        .to_string(),
+                    )
+                } else {
+                    (
+                        self.t("Elektriciteitsprofiel archiveren?", "Archive electricity profile?").to_string(),
+                        format!(
+                            "{} {}. {} {}",
+                            self.t("Dit profiel is gekoppeld aan:", "This profile is linked to:"),
+                            printers.join(", "),
+                            self.t(
+                                "Verwijderen kan niet zolang het in gebruik is. Archiveren maakt het onbeschikbaar voor nieuwe printers en bewaart de printgeschiedenis en kosten.",
+                                "It cannot be deleted while in use. Archiving makes it unavailable for new printers and keeps print history and costs.",
+                            ),
+                            self.t(
+                                "Je kunt ook eerst een ander profiel aan de printer toewijzen.",
+                                "You can also assign another profile to the printer first.",
+                            ),
+                        )
+                    )
+                }
+            }
+            ConfirmAction::ArchiveElectricityProfile(_) => (
+                self.t("Elektriciteitsprofiel archiveren?", "Archive electricity profile?").to_string(),
+                self.t(
+                    "Het profiel is daarna niet meer te kiezen voor printers. Bestaande prints en kosten blijven behouden.",
+                    "The profile can no longer be chosen for printers. Existing prints and costs are kept.",
+                )
+                .to_string(),
+            ),
+            ConfirmAction::DeletePrinter(id) => {
+                let prints = self.db.printer_print_count(id);
+                if prints > 0 {
+                    (
+                        self.t("Printer verwijderen?", "Delete printer?").to_string(),
+                        format!(
+                            "{} {} {}",
+                            self.t("De printer is gekoppeld aan", "The printer is linked to"),
+                            prints,
+                            self.t(
+                                "print(s). De printer wordt verwijderd, maar de printgeschiedenis en berekende kosten blijven volledig behouden.",
+                                "print(s). The printer is deleted, but print history and calculated costs are fully preserved.",
+                            ),
+                        ),
+                    )
+                } else {
+                    (
+                        self.t("Printer verwijderen?", "Delete printer?").to_string(),
+                        self.t(
+                            "De printer wordt verwijderd. Dit kan niet ongedaan worden gemaakt.",
+                            "The printer is deleted. This cannot be undone.",
+                        )
+                        .to_string(),
+                    )
+                }
+            }
+            ConfirmAction::DeleteClient(id) => {
+                let client = self.db.get_client(id);
+                let (quotes, orders, invoices) = self.db.client_links(id);
+                let name = client.as_ref().map(|c| c.name.clone()).unwrap_or_default();
+                let linked = quotes + orders + invoices > 0;
+                let archived = client.as_ref().map(|c| c.archived).unwrap_or(false);
+                if archived && linked {
+                    (
+                        self.t("Klant kan niet worden verwijderd", "Client cannot be deleted").to_string(),
+                        format!(
+                            "{} {} {} {} {}. {}",
+                            name,
+                            self.t("is gearchiveerd en gekoppeld aan", "is archived and linked to"),
+                            quotes,
+                            self.t("offerte(s),", "quote(s),"),
+                            format!("{} {}", orders, self.t("order(s) en", "order(s) and")),
+                            format!(
+                                "{} {}. {}",
+                                invoices,
+                                self.t("afrekening(en)", "statement(s)"),
+                                self.t(
+                                    "Historische documenten moeten intact blijven; de klant blijft daarom gearchiveerd en niet kiesbaar voor nieuwe opdrachten.",
+                                    "Historical documents must stay intact, so the client stays archived and is not selectable for new jobs.",
+                                )
+                            ),
+                        ),
+                    )
+                } else if linked {
+                    (
+                        self.t("Klant archiveren?", "Archive client?").to_string(),
+                        format!(
+                            "{} {} {} {} {} {}. {}",
+                            name,
+                            self.t("is gekoppeld aan", "is linked to"),
+                            quotes,
+                            self.t("offerte(s),", "quote(s),"),
+                            format!("{} {}", orders, self.t("order(s) en", "order(s) and")),
+                            format!("{} {}", invoices, self.t("afrekening(en)", "statement(s)")),
+                            self.t(
+                                "De klant wordt gearchiveerd: historische documenten blijven intact en de klant is niet meer kiesbaar voor nieuwe opdrachten.",
+                                "The client is archived: historical documents stay intact and the client is no longer selectable for new jobs.",
+                            ),
+                        ),
+                    )
+                } else {
+                    (
+                        self.t("Klant verwijderen?", "Delete client?").to_string(),
+                        format!(
+                            "{} {}",
+                            name,
+                            self.t(
+                                "wordt definitief verwijderd. Dit kan niet ongedaan worden gemaakt.",
+                                "is permanently deleted. This cannot be undone.",
+                            ),
+                        ),
+                    )
+                }
+            }
             ConfirmAction::ResetDatabase => (
                 self.t("Database wissen?", "Wipe database?").to_string(),
                 self.t(
@@ -1493,23 +1925,46 @@ impl App {
             ),
         };
         let reset = matches!(action, ConfirmAction::ResetDatabase);
+        let mut can_confirm = true;
+        let mut archive_label = false;
+        match action {
+            ConfirmAction::DeleteElectricityProfile(id) if !self.db.electricity_profile_printers(id).is_empty() => {
+                archive_label = true;
+            }
+            ConfirmAction::ArchiveElectricityProfile(_) => archive_label = true,
+            ConfirmAction::DeleteClient(id) => {
+                let (quotes, orders, invoices) = self.db.client_links(id);
+                if quotes + orders + invoices > 0 {
+                    if self.db.get_client(id).map(|c| c.archived).unwrap_or(false) {
+                        can_confirm = false;
+                    } else {
+                        archive_label = true;
+                    }
+                }
+            }
+            _ => {}
+        }
         let mut cancel = false;
         let mut confirm = false;
-        modal(ctx, &pal, &title, &body, 460.0, |ui| {
+        modal(ctx, &pal, &title, &body, 470.0, |ui| {
             ui.horizontal_wrapped(|ui| {
-                if theme::secondary(ui, &pal, self.t("Annuleren", "Cancel")).clicked() {
+                if theme::secondary(ui, &pal, if can_confirm { self.t("Annuleren", "Cancel") } else { self.t("Sluiten", "Close") }).clicked() {
                     cancel = true;
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let label = if reset {
-                        self.t("Ja, alles wissen", "Yes, wipe everything")
-                    } else {
-                        self.t("Ja, verwijderen", "Yes, delete")
-                    };
-                    if theme::danger(ui, &pal, label).clicked() {
-                        confirm = true;
-                    }
-                });
+                if can_confirm {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let label = if reset {
+                            self.t("Ja, alles wissen", "Yes, wipe everything")
+                        } else if archive_label {
+                            self.t("Archiveren", "Archive")
+                        } else {
+                            self.t("Ja, verwijderen", "Yes, delete")
+                        };
+                        if theme::danger(ui, &pal, label).clicked() {
+                            confirm = true;
+                        }
+                    });
+                }
             });
         });
         if confirm {

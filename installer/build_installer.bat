@@ -15,7 +15,7 @@ if errorlevel 1 (
 )
 
 echo [1/3] Building the release executable...
-cargo build --release
+cargo build --release --locked
 if errorlevel 1 (
     echo [ERROR] cargo build failed.
     exit /b 1
@@ -67,6 +67,6 @@ echo ============================================
 echo  Done
 echo ============================================
 echo  Executable : %ROOT%\target\release\printbill.exe
-echo  Installer  : %ROOT%\dist\PrintBill-Setup-1.4.0.exe
+echo  Installer  : %ROOT%\dist\PrintBill-Setup-1.6.0.exe
 echo ============================================
 exit /b 0

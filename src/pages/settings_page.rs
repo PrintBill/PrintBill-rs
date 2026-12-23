@@ -266,8 +266,8 @@ fn settings_panel(
         ui.add(
             egui::Label::new(
                 RichText::new(lang.pick(
-                    "Na opslaan worden open prints opnieuw berekend met de nieuwe tarieven.",
-                    "After saving, open prints are recalculated with the new rates.",
+                    "Bestaande prints behouden hun berekende kosten. Nieuwe prints gebruiken de nieuwe tarieven; alleen via Onderhoud kun je open prints handmatig herberekenen.",
+                    "Existing prints keep their calculated costs. New prints use the new rates; only under Maintenance can you manually recalculate open prints.",
                 ))
                 .size(11.0)
                 .color(pal.muted),
@@ -359,21 +359,38 @@ fn settings_general(app: &mut App, ui: &mut egui::Ui, pal: &theme::Palette, lang
                     .selected_text(Lang::from_code(&app.settings_draft.ui_language).name())
                     .width(150.0)
                     .show_ui(ui, |ui| {
-                        if ui
-                            .selectable_label(app.settings_draft.ui_language == "nl", "Nederlands")
-                            .clicked()
-                        {
-                            app.settings_draft.ui_language = "nl".to_string();
-                        }
-                        if ui
-                            .selectable_label(app.settings_draft.ui_language == "en", "English")
-                            .clicked()
-                        {
-                            app.settings_draft.ui_language = "en".to_string();
+                        for language in Lang::ALL {
+                            if ui
+                                .selectable_label(app.settings_draft.ui_language == language.code(), language.name())
+                                .clicked()
+                            {
+                                app.settings_draft.ui_language = language.code().to_string();
+                            }
                         }
                     });
             });
         });
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(lang.pick("Valuta", "Currency")).size(11.5).color(pal.text));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let mut selected = app.settings_draft.currency_code.clone();
+                let options: Vec<(String, String)> = format::Currency::ALL
+                    .iter()
+                    .map(|c| (c.code().to_string(), c.name(lang).to_string()))
+                    .collect();
+                crate::pages::widgets::dropdown(ui, pal, "settings_currency", &mut selected, &options);
+                app.settings_draft.currency_code = selected;
+            });
+        });
+        ui.label(
+            RichText::new(lang.pick(
+                "Bedragen blijven in dezelfde eenheid opgeslagen. Er worden geen automatische wisselkoersen toegepast.",
+                "Amounts stay stored in the same unit. No automatic exchange rates are applied.",
+            ))
+            .size(10.5)
+            .color(pal.muted),
+        );
         ui.add_space(4.0);
         let mut dark = app.settings_draft.dark_mode();
         toggle_row(
@@ -475,7 +492,7 @@ fn settings_general(app: &mut App, ui: &mut egui::Ui, pal: &theme::Palette, lang
         section_title(
             ui,
             pal,
-            lang.pick("Reset database", "Reset database"),
+            lang.tr("Reset database"),
             lang.pick(
                 "Verwijder alle gegevens en zet de instellingen terug",
                 "Delete all data and reset the settings",
@@ -494,7 +511,7 @@ fn settings_general(app: &mut App, ui: &mut egui::Ui, pal: &theme::Palette, lang
             .wrap(),
         );
         ui.add_space(6.0);
-        if theme::danger(ui, pal, lang.pick("Reset database", "Reset database")).clicked() {
+        if theme::danger(ui, pal, lang.tr("Reset database")).clicked() {
             app.paths.log_line("reset database: confirm dialog opened");
             app.settings_message = None;
             app.confirm = Some(ConfirmAction::ResetDatabase);
@@ -504,6 +521,12 @@ fn settings_general(app: &mut App, ui: &mut egui::Ui, pal: &theme::Palette, lang
 }
 
 fn settings_printer(app: &mut App, ui: &mut egui::Ui, pal: &theme::Palette, lang: Lang, inner_w: f32) {
+    let mut new_printer = false;
+    let mut edit_printer: Option<i64> = None;
+    let mut new_energy = false;
+    let mut edit_energy: Option<i64> = None;
+    let mut delete_energy: Option<i64> = None;
+    let mut delete_printer: Option<i64> = None;
     theme::card(pal).show(ui, |ui| {
         theme::constrain_width(ui, inner_w);
         section_title(
@@ -520,7 +543,140 @@ fn settings_printer(app: &mut App, ui: &mut egui::Ui, pal: &theme::Palette, lang
             pal,
             "Bambu Lab P1S",
         );
+        ui.add_space(8.0);
+        ui.label(RichText::new(lang.pick("Standaardprinter voor nieuwe prints", "Default printer for new prints")).size(11.5).color(pal.text));
+        let printers_options: Vec<(i64, String)> = app
+            .db
+            .list_printers(true)
+            .into_iter()
+            .filter_map(|p| p.id.map(|id| (id, format!("{} - {}", p.name, p.model))))
+            .collect();
+        let mut selected_printer = app.settings_draft.default_printer_id.unwrap_or(0);
+        let mut options = vec![(0i64, lang.pick("Geen voorkeur", "No preference").to_string())];
+        options.extend(printers_options);
+        crate::pages::widgets::dropdown(ui, pal, "default_printer", &mut selected_printer, &options);
+        app.settings_draft.default_printer_id = if selected_printer == 0 { None } else { Some(selected_printer) };
     });
+    ui.add_space(12.0);
+
+    // Electricity profiles
+    let energy_profiles = app.db.list_electricity_profiles();
+    theme::card(pal).show(ui, |ui| {
+        theme::constrain_width(ui, inner_w);
+        section_title(
+            ui,
+            pal,
+            lang.pick("Elektriciteitsprofielen", "Electricity profiles"),
+            lang.pick("Tarief per kWh. Bestaande prints behouden hun tarief.", "Rate per kWh. Existing prints keep their rate."),
+        );
+        ui.add_space(8.0);
+        for profile in &energy_profiles {
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(&profile.name).size(12.0).family(theme::bold()).color(pal.text));
+                    ui.label(
+                        RichText::new(format!(
+                            "{}/kWh{}{}{}",
+                            format::money(profile.price_cents_per_kwh),
+                            if profile.is_default { format!(" - {}", lang.pick("standaard", "default")) } else { String::new() },
+                            if profile.archived { format!(" - {}", lang.pick("gearchiveerd", "archived")) } else { String::new() },
+                            if profile.notes.trim().is_empty() { String::new() } else { format!(" - {}", profile.notes) }
+                        ))
+                        .size(10.8)
+                        .color(pal.muted),
+                    );
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if theme::danger_small(ui, pal, lang.tr("Delete")).clicked() {
+                        delete_energy = profile.id;
+                    }
+                    if theme::secondary_small(ui, pal, lang.pick("Bewerken", "Edit")).clicked() {
+                        edit_energy = profile.id;
+                    }
+                });
+            });
+            ui.add_space(4.0);
+        }
+        if energy_profiles.is_empty() {
+            ui.label(RichText::new(lang.pick("Nog geen profielen.", "No profiles yet.")).size(11.0).color(pal.muted));
+        }
+        ui.add_space(6.0);
+        if theme::secondary_small(ui, pal, lang.pick("+ Elektriciteitsprofiel", "+ Electricity profile")).clicked() {
+            new_energy = true;
+        }
+    });
+    ui.add_space(12.0);
+
+    // Printers
+    let printers = app.db.list_printers(true);
+    theme::card(pal).show(ui, |ui| {
+        theme::constrain_width(ui, inner_w);
+        section_title(
+            ui,
+            pal,
+            lang.pick("Printers", "Printers"),
+            lang.pick("Meerdere printers met eigen vermogen en profiel", "Multiple printers with their own power and profile"),
+        );
+        ui.add_space(8.0);
+        for printer in &printers {
+            let profile_name = printer
+                .electricity_profile_id
+                .and_then(|id| energy_profiles.iter().find(|p| p.id == Some(id)))
+                .map(|p| p.name.clone())
+                .unwrap_or_else(|| lang.pick("Geen profiel", "No profile").to_string());
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(format!("{} ({})", printer.name, if printer.active { lang.pick("actief", "active") } else { lang.pick("gearchiveerd", "archived") })).size(12.0).family(theme::bold()).color(pal.text));
+                    ui.label(
+                        RichText::new(format!(
+                            "{} {} - {} W - {} - {}/h",
+                            printer.brand,
+                            printer.model,
+                            printer.max_power_watts,
+                            profile_name,
+                            format::money(printer.machine_rate_cents_per_hour)
+                        ))
+                        .size(10.8)
+                        .color(pal.muted),
+                    );
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if theme::danger_small(ui, pal, lang.tr("Delete")).clicked() {
+                        delete_printer = printer.id;
+                    }
+                    if theme::secondary_small(ui, pal, lang.pick("Bewerken", "Edit")).clicked() {
+                        edit_printer = printer.id;
+                    }
+                });
+            });
+            ui.add_space(4.0);
+        }
+        if printers.is_empty() {
+            ui.label(RichText::new(lang.pick("Nog geen printers.", "No printers yet.")).size(11.0).color(pal.muted));
+        }
+        ui.add_space(6.0);
+        if theme::secondary_small(ui, pal, lang.pick("+ Printer", "+ Printer")).clicked() {
+            new_printer = true;
+        }
+    });
+    if new_printer {
+        app.open_printer_editor(None);
+    }
+    if let Some(id) = edit_printer {
+        app.open_printer_editor(Some(id));
+    }
+    if new_energy {
+        app.open_energy_editor(None);
+    }
+    if let Some(id) = edit_energy {
+        app.open_energy_editor(Some(id));
+    }
+    if let Some(id) = delete_energy {
+        app.confirm = Some(ConfirmAction::DeleteElectricityProfile(id));
+    }
+    if let Some(id) = delete_printer {
+        app.confirm = Some(ConfirmAction::DeletePrinter(id));
+    }
     ui.add_space(12.0);
 
     theme::card(pal).show(ui, |ui| {
@@ -541,7 +697,7 @@ fn settings_printer(app: &mut App, ui: &mut egui::Ui, pal: &theme::Palette, lang
                         egui::DragValue::new(&mut euros)
                             .speed(0.01)
                             .range(0.0..=100.0)
-                            .suffix(" \u{20ac}/kWh")
+                            .suffix(format!(" {}/kWh", format::current_currency().symbol()).as_str())
                             .fixed_decimals(2),
                     )
                     .changed()
@@ -570,7 +726,7 @@ fn settings_printer(app: &mut App, ui: &mut egui::Ui, pal: &theme::Palette, lang
                         egui::DragValue::new(&mut euros)
                             .speed(0.05)
                             .range(0.0..=200.0)
-                            .suffix(" \u{20ac}/u")
+                            .suffix(format!(" {}/u", format::current_currency().symbol()).as_str())
                             .fixed_decimals(2),
                     )
                     .changed()
@@ -668,6 +824,20 @@ fn settings_filament(app: &mut App, ui: &mut egui::Ui, pal: &theme::Palette, lan
             .color(pal.text),
         );
         ui.add_space(10.0);
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(lang.pick("Waarschuwing lage voorraad (g)", "Low stock warning (g)")).size(11.5).color(pal.text));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut app.settings_draft.low_stock_g)
+                        .speed(5.0)
+                        .range(0.0..=5000.0)
+                        .fixed_decimals(0)
+                        .suffix(" g"),
+                );
+            });
+        });
+        ui.add_space(8.0);
         if theme::primary(ui, pal, lang.pick("Open filamenten", "Open filaments")).clicked() {
             open_filaments = true;
         }
@@ -709,6 +879,61 @@ fn settings_pdf(app: &mut App, ui: &mut egui::Ui, pal: &theme::Palette, lang: La
                     "Same PDF layout, but without company details and without a customer block.",
                 )
             })
+            .size(10.5)
+            .color(pal.muted),
+        );
+    });
+    ui.add_space(12.0);
+
+    // PDF language and VAT
+    theme::card(pal).show(ui, |ui| {
+        theme::constrain_width(ui, inner_w);
+        section_title(
+            ui,
+            pal,
+            lang.pick("PDF-taal en btw", "PDF language and VAT"),
+            lang.pick("De PDF-taal staat los van de taal van de app", "The PDF language is independent of the app language"),
+        );
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(lang.pick("PDF-taal", "PDF language")).size(11.5).color(pal.text));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let mut selected = if app.settings_draft.pdf_language.trim().is_empty() {
+                    app.settings_draft.ui_language.clone()
+                } else {
+                    app.settings_draft.pdf_language.clone()
+                };
+                let options: Vec<(String, String)> = Lang::ALL.iter().map(|l| (l.code().to_string(), l.name().to_string())).collect();
+                crate::pages::widgets::dropdown(ui, pal, "settings_pdf_lang", &mut selected, &options);
+                app.settings_draft.pdf_language = selected;
+            });
+        });
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(lang.pick("Standaard btw-tarief (%)", "Default VAT rate (%)")).size(11.5).color(pal.text));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let mut percent = app.settings_draft.vat_rate_bp as f64 / 100.0;
+                if ui
+                    .add(egui::DragValue::new(&mut percent).speed(0.5).fixed_decimals(2).range(0.0..=100.0).suffix(" %"))
+                    .changed()
+                {
+                    app.settings_draft.vat_rate_bp = (percent * 100.0).round() as i64;
+                }
+            });
+        });
+        toggle_row(
+            ui,
+            pal,
+            lang.pick("Btw standaard inbegrepen", "VAT included by default"),
+            lang.pick("Prijzen zijn inclusief btw tenzij je het per offerte of factuur aanpast", "Prices include VAT unless changed per quote or invoice"),
+            &mut app.settings_draft.vat_inclusive_default,
+        );
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(lang.pick(
+                "Btw is flexibel en optioneel. PrintBill legt geen fiscale verplichtingen of juridische conformiteit op.",
+                "VAT is flexible and optional. PrintBill does not impose tax obligations or legal compliance.",
+            ))
             .size(10.5)
             .color(pal.muted),
         );
@@ -920,7 +1145,7 @@ fn settings_about(
                                 .color(pal.brand_cyan),
                         );
                         ui.label(
-                            RichText::new(lang.pick("Update Center", "Update Center"))
+                            RichText::new(lang.tr("Update Center"))
                                 .size(20.0)
                                 .family(theme::bold())
                                 .color(pal.sidebar_text),
