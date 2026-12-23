@@ -6,6 +6,15 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.6.2] - 2026-12-23
+
+### Fixed
+
+- **Filament brand on import:** missing filament vendor information no longer
+  falls back to "Bambu Lab" just because a tray or filament ID is present. The
+  parsed vendor or profile name is used; when neither confirms a brand, the
+  brand stays empty instead of being invented.
+
 ## [1.6.1] - 2026-12-23
 
 ### Fixed

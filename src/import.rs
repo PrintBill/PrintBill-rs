@@ -113,13 +113,7 @@ fn prepare_usages(
         );
         let mut created = false;
         if profile.is_none() {
-            let brand = if !parsed.brand.is_empty() {
-                parsed.brand.clone()
-            } else if !filament_key.is_empty() {
-                "Bambu Lab".to_string()
-            } else {
-                String::new()
-            };
+            let brand = parsed.brand.clone();
             let label = if !parsed.name.is_empty() {
                 parsed.name.clone()
             } else if !parsed.filament_type.is_empty() {

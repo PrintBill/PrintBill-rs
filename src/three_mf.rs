@@ -834,7 +834,11 @@ pub fn read_3mf(path: &Path) -> ThreeMfResult<ThreeMfData> {
             } else {
                 "#808080".to_string()
             };
-            let brand = if !meta_brand.is_empty() { meta_brand.clone() } else if !raw.tray_info_idx.is_empty() { "Bambu Lab".to_string() } else { String::new() };
+            let brand = if !raw.brand.is_empty() {
+                raw.brand.clone()
+            } else {
+                meta_brand.clone()
+            };
             let name = if !raw.name.is_empty() { raw.name.clone() } else { meta_name };
             let filament_key = if !raw.tray_info_idx.is_empty() { raw.tray_info_idx.clone() } else { meta_id };
             let ams = if !raw.ams_info.is_empty() { raw.ams_info.clone() } else { meta_ams };
@@ -1073,4 +1077,40 @@ pub fn read_3mf(path: &Path) -> ThreeMfResult<ThreeMfData> {
 
 fn is_png(data: &[u8]) -> bool {
     data.len() > 8 && data.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_filament_vendor_does_not_invent_a_brand() {
+        let settings = serde_json::json!({
+            "filament_type": ["PLA"],
+            "filament_settings_id": ["PLA"],
+            "filament_ids": ["GFL99"],
+            "filament_vendor": [""],
+            "filament_colour": ["#000000"]
+        });
+        let (material, _color, name, brand, id, _ams) = meta_for_index(&settings, None, 0);
+        assert_eq!(material, "PLA");
+        assert_eq!(name, "PLA");
+        assert_eq!(id, "GFL99");
+        assert_eq!(brand, "");
+    }
+
+    #[test]
+    fn parsed_vendor_is_used_when_present() {
+        let settings = serde_json::json!({
+            "filament_type": ["PLA"],
+            "filament_settings_id": ["Generic PLA"],
+            "filament_ids": ["GFL99"],
+            "filament_vendor": ["Generic"],
+            "filament_colour": ["#000000"]
+        });
+        let (_material, _color, name, brand, id, _ams) = meta_for_index(&settings, None, 0);
+        assert_eq!(name, "PLA");
+        assert_eq!(brand, "Generic");
+        assert_eq!(id, "GFL99");
+    }
 }
