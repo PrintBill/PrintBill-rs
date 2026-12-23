@@ -189,15 +189,13 @@ fn clean_note_line(line: &str) -> String {
         return String::new();
     }
     text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if text.chars().count() > 118 {
-        text = format!("{}...", text.chars().take(115).collect::<String>());
-    }
     text
 }
 
-/// Read at most four short bullet points from a GitHub release body. A body
-/// may contain `## Nederlands` and `## English` sections; without sections the
-/// same bullets are used for both languages.
+/// Read the complete text of a GitHub release body. A body may contain
+/// `## Nederlands` and `## English` sections; without sections the same text is
+/// used for both languages. Nothing is cut off: the update popup makes long
+/// release notes scrollable.
 fn parse_release_notes(body: &str) -> ReleaseNotes {
     let mut notes = ReleaseNotes::default();
     let mut generic: Vec<String> = Vec::new();
@@ -205,6 +203,9 @@ fn parse_release_notes(body: &str) -> ReleaseNotes {
     let mut found_section = false;
     for raw in body.lines() {
         let line = raw.trim();
+        if line.is_empty() {
+            continue;
+        }
         let lower = line.to_lowercase();
         if lower.starts_with('#') {
             if lower.contains("nederlands") || lower.contains("dutch") || lower.trim_start_matches('#').trim() == "nl" {
@@ -213,16 +214,17 @@ fn parse_release_notes(body: &str) -> ReleaseNotes {
             } else if lower.contains("english") || lower.contains("engels") || lower.trim_start_matches('#').trim() == "en" {
                 section = 2;
                 found_section = true;
-            } else if section != 0 {
-                section = 0;
             }
+            continue;
+        }
+        if line.starts_with("![") || line.starts_with("<!--") || matches!(line, "---" | "***" | "___") {
             continue;
         }
         let bullet = line
             .strip_prefix("- ")
             .or_else(|| line.strip_prefix("* "))
-            .or_else(|| line.strip_prefix("\u{2022} "));
-        let Some(bullet) = bullet else { continue };
+            .or_else(|| line.strip_prefix("\u{2022} "))
+            .unwrap_or(line);
         let text = clean_note_line(bullet);
         if text.is_empty() {
             continue;
@@ -232,7 +234,7 @@ fn parse_release_notes(body: &str) -> ReleaseNotes {
             2 => &mut notes.en,
             _ => &mut generic,
         };
-        if target.len() < 4 && !target.contains(&text) {
+        if !target.contains(&text) {
             target.push(text);
         }
     }
@@ -1299,28 +1301,38 @@ impl App {
                                     &pal,
                                 );
                                 ui.add_space(4.0);
-                                for note in notes.iter().take(4) {
-                                    ui.horizontal_top(|ui| {
-                                        let (rect, _) = ui.allocate_exact_size(
-                                            Vec2::new(14.0, 18.0),
-                                            egui::Sense::hover(),
-                                        );
-                                        ui.painter().circle_filled(
-                                            egui::pos2(rect.left() + 4.0, rect.center().y),
-                                            2.6,
-                                            pal.accent,
-                                        );
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(note)
-                                                    .size(12.2)
-                                                    .color(pal.text),
-                                            )
-                                            .wrap(),
-                                        );
+                                // Show the complete release text in a vertical
+                                // scroll area so long release notes stay readable
+                                // and the buttons below never move off-screen.
+                                let notes_h = (screen.height() - 520.0).clamp(90.0, 260.0);
+                                egui::ScrollArea::vertical()
+                                    .id_salt("updater_release_notes")
+                                    .max_height(notes_h)
+                                    .auto_shrink([false, true])
+                                    .show(ui, |ui| {
+                                        for note in &notes {
+                                            ui.horizontal_top(|ui| {
+                                                let (rect, _) = ui.allocate_exact_size(
+                                                    Vec2::new(14.0, 18.0),
+                                                    egui::Sense::hover(),
+                                                );
+                                                ui.painter().circle_filled(
+                                                    egui::pos2(rect.left() + 4.0, rect.center().y),
+                                                    2.6,
+                                                    pal.accent,
+                                                );
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        RichText::new(note)
+                                                            .size(12.2)
+                                                            .color(pal.text),
+                                                    )
+                                                    .wrap(),
+                                                );
+                                            });
+                                            ui.add_space(2.0);
+                                        }
                                     });
-                                    ui.add_space(2.0);
-                                }
                             }
                             ui.add_space(12.0);
                             ui.label(
@@ -1734,8 +1746,24 @@ mod tests {
         let parsed = evaluate_release(body.as_bytes(), &v("1.3.0")).unwrap().expect("update");
         assert_eq!(parsed.notes.nl, vec!["Nieuwe interface", "Releases met korte notities"]);
         assert_eq!(parsed.notes.en[2], "Details");
-        assert_eq!(parse_release_notes("No bullets here\nJust text").en.len(), 0);
-        assert_eq!(parse_release_notes("- one\n- two\n- three\n- four\n- five").en.len(), 4);
+        assert_eq!(parse_release_notes("No bullets here\nJust text").en, vec!["No bullets here", "Just text"]);
+        assert_eq!(
+            parse_release_notes("- one\n- two\n- three\n- four\n- five").en,
+            vec!["one", "two", "three", "four", "five"]
+        );
+    }
+
+    #[test]
+    fn long_release_notes_are_not_truncated() {
+        let long_line = "Een lange release-opmerking die ruim langer is dan honderd achttien tekens zodat de volledige tekst bewaard blijft voor het scrollvak in de updatepopup.";
+        let body = format!(
+            "## Nederlands\n- {long_line}\n- tweede\n- derde\n- vierde\n- vijfde\n\n## English\n- {long_line}\n- second\n- third\n- fourth\n- fifth\n"
+        );
+        let notes = parse_release_notes(&body);
+        assert_eq!(notes.nl.len(), 5);
+        assert_eq!(notes.nl[0], long_line);
+        assert_eq!(notes.en.len(), 5);
+        assert!(notes.en[0].chars().count() > 118);
     }
 
     #[test]

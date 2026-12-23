@@ -1447,7 +1447,7 @@ fn settings_about(
                             .color(pal.accent_dark),
                         );
                         ui.add_space(4.0);
-                        for note in notes.iter().take(4) {
+                        for note in notes.iter() {
                             ui.horizontal_top(|ui| {
                                 let (rect, _) =
                                     ui.allocate_exact_size(Vec2::new(14.0, 19.0), Sense::hover());

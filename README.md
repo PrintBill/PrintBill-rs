@@ -124,7 +124,7 @@ Everything stays on your computer. No cloud and no account.
 ## Install
 
 1. Open the [latest release](https://github.com/PrintBill/PrintBill-rs/releases/latest).
-2. Download `PrintBill-Setup-1.6.0.exe`.
+2. Download `PrintBill-Setup-1.6.1.exe`.
 3. Start the installer. The default program folder is
    `C:\Program Files\PrintBill`.
 4. Finish the installation and start PrintBill.
@@ -135,9 +135,10 @@ PrintBill** and click **Check for updates**. An update is only downloaded and
 installed after you confirm. Your prints, settings and files are kept when you
 update.
 
-The app creates its own data folder in `%LOCALAPPDATA%\PrintBill`. The installer
-starts with a clean, empty database: no sample prints, filaments or projects are
-included.
+The app creates its own data folder in `%LOCALAPPDATA%\PrintBill`. A new
+installation starts with an empty database: no sample prints, filaments or
+projects are included. Installing or updating never deletes or resets existing
+data or settings.
 
 The installer is not code signed. Windows SmartScreen can warn you. Check that
 the file comes from this repository, then choose **More info → Run anyway**.
@@ -160,7 +161,7 @@ target\release\printbill.exe
 ```
 
 The executable is `target\release\printbill.exe`. The icon and version
-information (1.6.0.0) are added by `build.rs` and come from the Cargo version.
+information (1.6.1.0) are added by `build.rs` and come from the Cargo version.
 
 For a separate test folder:
 
@@ -190,7 +191,7 @@ installer\build_installer.bat
 
 It builds the release executable, copies only the program and licence files to
 `dist\PrintBillRust`, and compiles `installer\PrintBill.iss` with Inno Setup 6.
-The result is `dist\PrintBill-Setup-1.6.0.exe`.
+The result is `dist\PrintBill-Setup-1.6.1.exe`.
 
 The build fails if a database file or a `Database` folder is found in the
 staging folder, so test data cannot end up in a public installer.

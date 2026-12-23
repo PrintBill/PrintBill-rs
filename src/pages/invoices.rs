@@ -30,11 +30,11 @@ impl App {
 
         let full = ui.available_width();
         theme::plain_card(&pal).show(ui, |ui| {
-            theme::constrain_width(ui, (full - 32.0).max(160.0));
+            theme::constrain_width(ui, (full - 34.0).max(160.0));
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
                 let hint = self.t("Zoek op nummer, naam of bedrijf", "Search by number, name or company");
-                if theme::search_field(ui, &pal, &mut self.invoice_search, hint, 330.0) {
+                if theme::search_field(ui, &pal, &mut self.invoice_search, hint, 365.0) {
                     self.invoices = self.db.list_invoices(&self.invoice_search);
                 }
                 let noun = if self.invoices.len() == 1 {
@@ -53,22 +53,26 @@ impl App {
 
         let full = ui.available_width();
         let stacked = full < 920.0;
-        let left_width = if stacked { full } else { 326.0 };
-        let detail_width = if stacked {
-            full
-        } else {
-            (full - left_width - 18.0).max(260.0)
-        };
         let gap = if stacked { 14.0 } else { 18.0 };
+        let left_width = if stacked {
+            (full - 2.0).max(200.0)
+        } else {
+            326.0
+        };
+        let detail_width = if stacked {
+            left_width
+        } else {
+            (full - left_width - gap - 2.0).max(240.0)
+        };
 
-        let build = |app: &mut App, ui: &mut egui::Ui| {
+        let build = |app: &mut App, ui: &mut egui::Ui, panel_w: f32| {
             let left = egui::Frame::none()
                 .fill(pal.surface)
                 .rounding(12.0)
                 .stroke(egui::Stroke::new(1.0, pal.border))
                 .inner_margin(egui::Margin::same(8.0))
                 .show(ui, |ui| {
-                    let inner = (left_width - 18.0).max(140.0);
+                    let inner = (panel_w - 20.0).max(120.0);
                     theme::constrain_width(ui, inner);
                     if app.invoices.is_empty() {
                         ui.vertical_centered(|ui| {
@@ -113,48 +117,70 @@ impl App {
                                 .rounding(8.0)
                                 .inner_margin(egui::Margin::symmetric(10.0, 10.0))
                                 .show(ui, |ui| {
-                                    theme::constrain_width(ui, (inner - 20.0).max(120.0));
+                                    let row_w = (inner - 20.0).max(100.0);
+                                    theme::constrain_width(ui, row_w);
+                                    let amount_w = 96.0_f32.min((row_w * 0.40).max(64.0));
+                                    let text_w = (row_w - amount_w - 8.0).max(60.0);
                                     ui.horizontal(|ui| {
-                                        ui.vertical(|ui| {
-                                            ui.label(
-                                                RichText::new(&invoice.document_number)
-                                                    .size(13.2)
-                                                    .family(theme::bold())
-                                                    .color(if is_open { pal.accent_dark } else { pal.text }),
-                                            );
-                                            let customer = {
-                                                let name = invoice.customer_display_name();
-                                                if name.trim().is_empty() {
-                                                    if app.settings.is_professional() {
-                                                        app.t("Geen naam", "No name").to_string()
+                                        ui.spacing_mut().item_spacing.x = 8.0;
+                                        ui.allocate_ui_with_layout(
+                                            Vec2::new(text_w, 0.0),
+                                            egui::Layout::top_down(egui::Align::Min),
+                                            |ui| {
+                                                ui.set_width(text_w);
+                                                ui.set_max_width(text_w);
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        RichText::new(&invoice.document_number)
+                                                            .size(13.2)
+                                                            .family(theme::bold())
+                                                            .color(if is_open { pal.accent_dark } else { pal.text }),
+                                                    )
+                                                    .truncate(),
+                                                );
+                                                let customer = {
+                                                    let name = invoice.customer_display_name();
+                                                    if name.trim().is_empty() {
+                                                        if app.settings.is_professional() {
+                                                            app.t("Geen naam", "No name").to_string()
+                                                        } else {
+                                                            app.t("Persoonlijk", "Personal").to_string()
+                                                        }
                                                     } else {
-                                                        app.t("Persoonlijk", "Personal").to_string()
+                                                        name
                                                     }
-                                                } else {
-                                                    name
-                                                }
-                                            };
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(format!(
-                                                        "{}  \u{00b7}  {}",
-                                                        customer,
-                                                        format::date(&invoice.created_at)
-                                                    ))
-                                                    .size(11.0)
-                                                    .color(pal.muted),
-                                                )
-                                                .truncate(),
-                                            );
-                                        });
-                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                                            ui.label(
-                                                RichText::new(format::money(invoice.grand_total_cents()))
-                                                    .size(14.0)
-                                                    .family(theme::bold())
-                                                    .color(if is_open { pal.accent_dark } else { pal.text }),
-                                            );
-                                        });
+                                                };
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        RichText::new(format!(
+                                                            "{}  \u{00b7}  {}",
+                                                            customer,
+                                                            format::date(&invoice.created_at)
+                                                        ))
+                                                        .size(11.0)
+                                                        .color(pal.muted),
+                                                    )
+                                                    .truncate(),
+                                                );
+                                            },
+                                        );
+                                        ui.allocate_ui_with_layout(
+                                            Vec2::new(amount_w, 0.0),
+                                            egui::Layout::top_down(egui::Align::Max),
+                                            |ui| {
+                                                ui.set_width(amount_w);
+                                                ui.set_max_width(amount_w);
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        RichText::new(format::money(invoice.grand_total_cents()))
+                                                            .size(14.0)
+                                                            .family(theme::bold())
+                                                            .color(if is_open { pal.accent_dark } else { pal.text }),
+                                                    )
+                                                    .truncate(),
+                                                );
+                                            },
+                                        );
                                     });
                                     ui.add_space(6.0);
                                     ui.horizontal_wrapped(|ui| {
@@ -204,9 +230,9 @@ impl App {
             let _ = left;
         };
 
-        let detail_ui = |app: &mut App, ui: &mut egui::Ui| {
+        let detail_ui = |app: &mut App, ui: &mut egui::Ui, panel_w: f32| {
             if let Some(invoice) = app.invoice_open.clone() {
-                app.invoice_detail(ui, &invoice, &pal, detail_width);
+                app.invoice_detail(ui, &invoice, &pal, panel_w);
             } else {
                 egui::Frame::none()
                     .fill(pal.surface)
@@ -214,7 +240,7 @@ impl App {
                     .stroke(egui::Stroke::new(1.0, pal.border))
                     .inner_margin(egui::Margin::same(20.0))
                     .show(ui, |ui| {
-                        theme::constrain_width(ui, (detail_width - 40.0).max(140.0));
+                        theme::constrain_width(ui, (panel_w - 44.0).max(140.0));
                         ui.vertical_centered(|ui| {
                             ui.add_space(26.0);
                             let (rect, _) = ui.allocate_exact_size(Vec2::splat(52.0), Sense::hover());
@@ -245,26 +271,33 @@ impl App {
         };
 
         if stacked {
-            build(self, ui);
-            ui.add_space(gap);
-            detail_ui(self, ui);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.set_width(full);
+                build(self, ui, left_width);
+                ui.add_space(gap);
+                detail_ui(self, ui, detail_width);
+            });
         } else {
             ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = gap;
+                ui.spacing_mut().item_spacing = Vec2::ZERO;
                 ui.allocate_ui_with_layout(
                     Vec2::new(left_width, 0.0),
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| {
-                        theme::constrain_width(ui, left_width);
-                        build(self, ui);
+                        ui.set_width(left_width);
+                        ui.set_max_width(left_width);
+                        build(self, ui, left_width);
                     },
                 );
+                ui.add_space(gap);
                 ui.allocate_ui_with_layout(
                     Vec2::new(detail_width, 0.0),
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| {
-                        theme::constrain_width(ui, detail_width);
-                        detail_ui(self, ui);
+                        ui.set_width(detail_width);
+                        ui.set_max_width(detail_width);
+                        detail_ui(self, ui, detail_width);
                     },
                 );
             });
@@ -284,7 +317,7 @@ impl App {
         let mut edit_payment = false;
 
         let card_w = outer_width.max(240.0);
-        let content_w = (card_w - 2.0).max(200.0);
+        let content_w = (card_w - 4.0).max(200.0);
         let compact_header = content_w < 540.0;
 
         egui::Frame::none()
@@ -305,11 +338,16 @@ impl App {
                     })
                     .inner_margin(egui::Margin::symmetric(22.0, 18.0))
                     .show(ui, |ui| {
-                        let header_w = (content_w - 44.0).max(140.0);
+                        let header_w = (content_w - 46.0).max(120.0);
                         theme::constrain_width(ui, header_w);
                         let status_color = invoice_status_color(pal, &invoice.status);
                         let status_text = invoice_status_text(&invoice.status, self.lang).to_string();
-                        let left_w = if compact_header { header_w } else { (header_w - 210.0).max(150.0) };
+                        let right_w = 190.0_f32.min((header_w * 0.45).max(120.0));
+                        let left_w = if compact_header {
+                            header_w
+                        } else {
+                            (header_w - right_w - 12.0).max(120.0)
+                        };
                         let mut draw_left = |ui: &mut egui::Ui| {
                             ui.horizontal(|ui| {
                                 ui.label(
@@ -377,18 +415,24 @@ impl App {
                             draw_left(ui);
                         } else {
                             ui.horizontal_top(|ui| {
+                                ui.spacing_mut().item_spacing = Vec2::ZERO;
                                 ui.allocate_ui_with_layout(
                                     Vec2::new(left_w, 0.0),
                                     egui::Layout::top_down(egui::Align::Min),
                                     |ui| {
+                                        ui.set_width(left_w);
+                                        ui.set_max_width(left_w);
                                         theme::constrain_width(ui, left_w);
                                         draw_left(ui);
                                     },
                                 );
+                                ui.add_space(12.0);
                                 ui.allocate_ui_with_layout(
-                                    Vec2::new((header_w - left_w - 12.0).max(100.0), 0.0),
+                                    Vec2::new(right_w, 0.0),
                                     egui::Layout::top_down(egui::Align::Max),
                                     |ui| {
+                                        ui.set_width(right_w);
+                                        ui.set_max_width(right_w);
                                         ui.label(
                                             RichText::new(self.t("TOTAAL", "TOTAL"))
                                                 .size(9.8)
@@ -420,7 +464,7 @@ impl App {
                 egui::Frame::none()
                     .inner_margin(egui::Margin::symmetric(22.0, 18.0))
                     .show(ui, |ui| {
-                        let body_w = (content_w - 44.0).max(140.0);
+                        let body_w = (content_w - 46.0).max(120.0);
                         theme::constrain_width(ui, body_w);
 
                         // Fact strip
@@ -430,7 +474,7 @@ impl App {
                             .stroke(egui::Stroke::new(1.0, theme::alpha(pal.border, 160)))
                             .inner_margin(egui::Margin::symmetric(12.0, 10.0))
                             .show(ui, |ui| {
-                                theme::constrain_width(ui, (body_w - 24.0).max(120.0));
+                                theme::constrain_width(ui, (body_w - 26.0).max(100.0));
                                 ui.horizontal_wrapped(|ui| {
                                     ui.spacing_mut().item_spacing = Vec2::new(22.0, 8.0);
                                     info_block(ui, pal, self.t("Prints", "Prints"), &invoice.print_count.to_string());
@@ -495,20 +539,25 @@ impl App {
                             totals_block(ui, pal, self, invoice, &invoice, body_w);
                         } else {
                             ui.horizontal_top(|ui| {
-                                ui.spacing_mut().item_spacing.x = 18.0;
+                                ui.spacing_mut().item_spacing = Vec2::ZERO;
                                 let notes_w = (body_w - total_w - 18.0).max(140.0);
                                 ui.allocate_ui_with_layout(
                                     Vec2::new(notes_w, 0.0),
                                     egui::Layout::top_down(egui::Align::Min),
                                     |ui| {
+                                        ui.set_width(notes_w);
+                                        ui.set_max_width(notes_w);
                                         theme::constrain_width(ui, notes_w);
                                         note_block(ui, pal, self, &notes, &file_name, &invoice.pdf_path);
                                     },
                                 );
+                                ui.add_space(18.0);
                                 ui.allocate_ui_with_layout(
                                     Vec2::new(total_w, 0.0),
                                     egui::Layout::top_down(egui::Align::Min),
                                     |ui| {
+                                        ui.set_width(total_w);
+                                        ui.set_max_width(total_w);
                                         theme::constrain_width(ui, total_w);
                                         totals_block(ui, pal, self, invoice, &invoice, total_w);
                                     },
@@ -687,7 +736,7 @@ fn invoice_line(
     index: usize,
     body_w: f32,
 ) {
-    let compact = body_w < 590.0;
+    let compact = body_w < 620.0;
     let name = if item.print_name.chars().count() > 58 {
         format!("{}...", item.print_name.chars().take(55).collect::<String>())
     } else {
@@ -701,51 +750,96 @@ fn invoice_line(
     ui.add_space(8.0);
     if compact {
         ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = 10.0;
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
             crate::app::thumbnail(ui, &mut app.thumbs, &item.thumbnail_path, 36.0, pal);
-            ui.vertical(|ui| {
-                ui.label(
-                    RichText::new(format!("{}. {}", index + 1, name))
-                        .size(12.5)
-                        .family(theme::bold())
-                        .color(pal.text),
-                );
-                if !summary.is_empty() {
+            ui.add_space(10.0);
+            let text_w = (body_w - 46.0).max(80.0);
+            ui.allocate_ui_with_layout(
+                Vec2::new(text_w, 0.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.set_width(text_w);
+                    ui.set_max_width(text_w);
                     ui.add(
-                        egui::Label::new(RichText::new(summary.clone()).size(11.0).color(pal.muted))
-                            .wrap(),
+                        egui::Label::new(
+                            RichText::new(format!("{}. {}", index + 1, name))
+                                .size(12.5)
+                                .family(theme::bold())
+                                .color(pal.text),
+                        )
+                        .truncate(),
                     );
-                }
-                ui.add_space(3.0);
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(
-                        RichText::new(format!(
-                            "{}x  \u{00b7}  {}  \u{00b7}  {}",
-                            item.quantity,
-                            format::grams(item.total_grams),
-                            app.duration_text(item.print_time_seconds)
-                        ))
-                        .size(11.0)
-                        .color(pal.muted),
-                    );
-                    ui.label(
-                        RichText::new(format::money(item.total_cents))
-                            .size(12.5)
-                            .family(theme::bold())
-                            .color(pal.text),
-                    );
-                });
-            });
+                    if !summary.is_empty() {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(summary.clone()).size(11.0).color(pal.muted),
+                            )
+                            .truncate(),
+                        );
+                    }
+                    ui.add_space(3.0);
+                    let price_w = 88.0_f32.min((text_w * 0.35).max(64.0));
+                    let meta_w = (text_w - price_w - 8.0).max(60.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::ZERO;
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(meta_w, 0.0),
+                            egui::Layout::left_to_right(egui::Align::Min),
+                            |ui| {
+                                ui.set_max_width(meta_w);
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(format!(
+                                            "{}x  \u{00b7}  {}  \u{00b7}  {}",
+                                            item.quantity,
+                                            format::grams(item.total_grams),
+                                            app.duration_text(item.print_time_seconds)
+                                        ))
+                                        .size(11.0)
+                                        .color(pal.muted),
+                                    )
+                                    .truncate(),
+                                );
+                            },
+                        );
+                        ui.add_space(8.0);
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(price_w, 0.0),
+                            egui::Layout::top_down(egui::Align::Max),
+                            |ui| {
+                                ui.set_width(price_w);
+                                ui.set_max_width(price_w);
+                                ui.label(
+                                    RichText::new(format::money(item.total_cents))
+                                        .size(12.5)
+                                        .family(theme::bold())
+                                        .color(pal.text),
+                                );
+                            },
+                        );
+                    });
+                },
+            );
         });
     } else {
+        const THUMB_W: f32 = 36.0;
+        const QTY_W: f32 = 44.0;
+        const GRAMS_W: f32 = 68.0;
+        const TIME_W: f32 = 88.0;
+        const MONEY_W: f32 = 86.0;
+        const GAP: f32 = 8.0;
+        let fixed_w = THUMB_W + QTY_W + GRAMS_W + TIME_W + MONEY_W + GAP * 5.0;
+        let name_w = (body_w - fixed_w).max(100.0);
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            crate::app::thumbnail(ui, &mut app.thumbs, &item.thumbnail_path, 36.0, pal);
-            let name_w = (body_w - 36.0 - 44.0 - 70.0 - 86.0 - 86.0 - 48.0).max(120.0);
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            crate::app::thumbnail(ui, &mut app.thumbs, &item.thumbnail_path, THUMB_W, pal);
+            ui.add_space(GAP);
             ui.allocate_ui_with_layout(
                 Vec2::new(name_w, 36.0),
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
+                    ui.set_width(name_w);
+                    ui.set_max_width(name_w);
                     theme::constrain_width(ui, name_w);
                     ui.add(
                         egui::Label::new(
@@ -764,10 +858,14 @@ fn invoice_line(
                     }
                 },
             );
-            right_cell(ui, 44.0, &format!("{}x", item.quantity), pal.muted, 11.5);
-            right_cell(ui, 70.0, &format::grams(item.total_grams), pal.muted, 11.5);
-            right_cell(ui, 86.0, &app.duration_text(item.print_time_seconds), pal.muted, 11.5);
-            right_cell(ui, 86.0, &format::money(item.total_cents), pal.text, 12.3);
+            ui.add_space(GAP);
+            right_cell(ui, QTY_W, &format!("{}x", item.quantity), pal.muted, 11.5);
+            ui.add_space(GAP);
+            right_cell(ui, GRAMS_W, &format::grams(item.total_grams), pal.muted, 11.5);
+            ui.add_space(GAP);
+            right_cell(ui, TIME_W, &app.duration_text(item.print_time_seconds), pal.muted, 11.5);
+            ui.add_space(GAP);
+            right_cell(ui, MONEY_W, &format::money(item.total_cents), pal.text, 12.3);
         });
     }
     ui.add_space(8.0);
@@ -807,14 +905,16 @@ fn totals_block(
     _source: &Invoice,
     width: f32,
 ) {
-    theme::constrain_width(ui, width);
+    let inner_w = (width - 32.0).max(80.0);
+    theme::constrain_width(ui, inner_w);
     egui::Frame::none()
         .fill(pal.surface_alt)
         .rounding(8.0)
         .stroke(egui::Stroke::new(1.0, theme::alpha(pal.border, 160)))
         .inner_margin(egui::Margin::symmetric(14.0, 12.0))
         .show(ui, |ui| {
-            theme::constrain_width(ui, (width - 28.0).max(120.0));
+            let content_w = (inner_w - 26.0).max(60.0);
+            theme::constrain_width(ui, content_w);
             total_line(ui, pal, app.t("Materialen", "Materials"), invoice.material_cost_cents);
             if invoice.include_electricity {
                 total_line(ui, pal, app.t("Elektriciteit", "Electricity"), invoice.energy_cost_cents);
@@ -837,7 +937,7 @@ fn totals_block(
                 .rounding(7.0)
                 .inner_margin(egui::Margin::symmetric(12.0, 10.0))
                 .show(ui, |ui| {
-                    theme::constrain_width(ui, (width - 52.0).max(100.0));
+                    theme::constrain_width(ui, (content_w - 26.0).max(50.0));
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new(app.t("Totaal", "Total"))
@@ -900,10 +1000,14 @@ fn total_line(ui: &mut egui::Ui, pal: &theme::Palette, label: &str, cents: i64) 
 
 fn right_cell(ui: &mut egui::Ui, width: f32, text: &str, color: Color32, size: f32) {
     ui.allocate_ui_with_layout(
-        Vec2::new(width, 24.0),
+        Vec2::new(width, 36.0),
         egui::Layout::right_to_left(egui::Align::Center),
         |ui| {
-            ui.label(RichText::new(text).size(size).color(color));
+            ui.set_width(width);
+            ui.set_max_width(width);
+            ui.add(
+                egui::Label::new(RichText::new(text).size(size).color(color)).truncate(),
+            );
         },
     );
 }

@@ -13,8 +13,7 @@ pub const LEGACY_DIR: &str = r"C:\PrintBill";
 /// trigger a new copy from the old folder, or deleted prints would return.
 pub const MIGRATION_MARKER: &str = ".printbill_migrated";
 
-/// Written by the app and by the installer. The installer uses it to tell a
-/// real installation from a development or test data folder.
+/// Written by the app and by the installer to mark a real installation.
 pub const INSTALL_MARKER: &str = ".printbill_installed";
 
 pub fn data_dir() -> PathBuf {
@@ -87,6 +86,24 @@ impl Paths {
             }
         }
         paths
+    }
+
+    /// True when the data folder already holds user files but the database is
+    /// missing. Starting with a new empty database would hide those files, so
+    /// the app refuses to start and leaves everything untouched.
+    pub fn has_user_data_without_database(&self) -> bool {
+        if self.db_file().exists() {
+            return false;
+        }
+        [
+            self.incoming(),
+            self.processed(),
+            self.invoices(),
+            self.archive(),
+            self.backups(),
+        ]
+        .iter()
+        .any(|folder| folder_has_files(folder))
     }
 
     pub fn incoming(&self) -> PathBuf {
@@ -172,6 +189,20 @@ impl Paths {
     }
 }
 
+fn folder_has_files(path: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let path = entry.path();
+        if path.is_dir() {
+            folder_has_files(&path)
+        } else {
+            true
+        }
+    })
+}
+
 fn migrate_from(from: &Path, to: &Path) -> std::io::Result<()> {
     let parent = to
         .parent()
@@ -208,4 +239,27 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_database_with_user_files_is_detected() {
+        let base = std::env::temp_dir().join(format!("printbill-paths-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let paths = Paths { base: base.clone() };
+        std::fs::create_dir_all(paths.processed()).unwrap();
+        std::fs::create_dir_all(paths.incoming()).unwrap();
+        assert!(!paths.has_user_data_without_database());
+
+        std::fs::write(paths.processed().join("print.3mf"), b"data").unwrap();
+        assert!(paths.has_user_data_without_database());
+
+        std::fs::create_dir_all(paths.database_dir()).unwrap();
+        std::fs::write(paths.db_file(), b"database").unwrap();
+        assert!(!paths.has_user_data_without_database());
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

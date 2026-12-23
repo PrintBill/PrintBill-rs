@@ -5,7 +5,7 @@
 ; Uninstaller: user data is kept by default.
 
 #define MyAppName "PrintBill"
-#define MyAppVersion "1.6.0"
+#define MyAppVersion "1.6.1"
 #define MyAppPublisher "PrintBill"
 #define MyAppExeName "PrintBill.exe"
 
@@ -19,7 +19,7 @@ DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 OutputDir=..\dist
-OutputBaseFilename=PrintBill-Setup-1.6.0
+OutputBaseFilename=PrintBill-Setup-1.6.1
 SetupIconFile=..\assets\app.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2/max
@@ -34,7 +34,7 @@ CloseApplications=yes
 RestartApplications=no
 AllowNoIcons=yes
 SetupLogging=yes
-VersionInfoVersion=1.6.0.0
+VersionInfoVersion=1.6.1.0
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription=PrintBill installer
 VersionInfoProductName={#MyAppName}
@@ -102,24 +102,17 @@ begin
        SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;
 
-procedure CleanPreReleaseData;
+procedure EnsureDataFolder;
 var
   DataDir: String;
 begin
   DataDir := PrintBillDataDir();
-  // A real installation writes this marker. Without it the folder is from a
-  // development or test build, so the public installer starts with clean data.
-  if FileExists(DataDir + '\.printbill_installed') then
-    Exit;
-  if DirExists(DataDir) then
-  begin
-    StopPrintBill;
-    DelTree(DataDir, True, True, True);
-  end;
+  // Never delete or overwrite user data during an install or update. The app
+  // creates its own database and settings; the installer only makes sure the
+  // data folder exists and carries the installation marker.
   ForceDirectories(DataDir);
-  // Do not copy old C:\PrintBill data into this fresh installation.
-  SaveStringToFile(DataDir + '\.printbill_migrated', '1', False);
-  SaveStringToFile(DataDir + '\.printbill_installed', '1', False);
+  if not FileExists(DataDir + '\.printbill_installed') then
+    SaveStringToFile(DataDir + '\.printbill_installed', '1', False);
 end;
 
 procedure RemoveIfEmpty(const Directory: String);
@@ -149,7 +142,7 @@ var
   ResultCode: Integer;
 begin
   if CurStep = ssInstall then
-    CleanPreReleaseData;
+    EnsureDataFolder;
 
   if CurStep = ssPostInstall then
   begin

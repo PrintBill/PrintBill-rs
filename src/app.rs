@@ -298,12 +298,18 @@ pub struct App {
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let paths = Paths::with_migration();
+        if paths.has_user_data_without_database() {
+            panic!(
+                "PrintBill kan de database niet vinden in {} terwijl er wel gegevensbestanden aanwezig zijn. Bestaande gegevens worden niet overschreven of verwijderd. Herstel de database uit de map Backups of neem contact op via GitHub.",
+                paths.base.display()
+            );
+        }
         let _ = paths.ensure();
         let db = Db::open(&paths.db_file()).unwrap_or_else(|error| {
             panic!("PrintBill kan de database niet openen: {error}");
         });
         let _ = db.rebase_paths(crate::paths::LEGACY_DIR, &paths.base.display().to_string());
-        let first_run = !db.all_settings().contains_key("setting.first_run_done");
+        let first_run = db.all_settings().is_empty();
         let mut settings = AppSettings::defaults(&paths);
         settings.load(&db);
         let startup_currency = settings.currency();

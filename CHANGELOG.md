@@ -6,6 +6,25 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-23
+
+### Fixed
+
+- **Statements page layout:** the card list and statement detail now use
+  bounded column widths that account for frame margins, borders and spacing.
+  Cards align, compact lines wrap cleanly, the search placeholder is fully
+  visible and the page no longer scrolls horizontally at narrower widths.
+- **Installer data safety:** installing or updating PrintBill no longer deletes
+  `%LOCALAPPDATA%\PrintBill` when the installation marker is missing. The
+  installer only ensures the data folder exists and never removes user data.
+- **Database safety on startup:** when the data folder contains user files but
+  the database is missing, PrintBill refuses to start with a clear message
+  instead of silently creating an empty database. The first-run wizard only
+  appears when the database has no settings at all.
+- **Update notes:** the updater no longer limits release notes to four short
+  bullets or 118 characters. The update popup shows the complete release text in
+  a vertical scroll area with the action buttons fixed below it.
+
 ## [1.6.0] - 2026-12-23
 
 ### Added
