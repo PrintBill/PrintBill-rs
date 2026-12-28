@@ -201,7 +201,7 @@ pub fn grams(value: f64) -> String {
 pub fn number(value: f64, decimals: usize) -> String {
     let lang = context().lang;
     let text = format!("{value:.decimals$}");
-    let negative = text.starts_with('-');
+    let negative = text.starts_with('-') && text.contains(|c: char| matches!(c, '1'..='9'));
     let body = text.trim_start_matches('-');
     let (whole, fract) = body.split_once('.').unwrap_or((body, ""));
     let mut whole_out = String::new();
@@ -359,6 +359,19 @@ pub fn month_name(month: u32, lang: Lang) -> &'static str {
         Lang::Es => &es,
     };
     names[(month.clamp(1, 12) - 1) as usize]
+}
+
+/// Written out date, such as `28 december 2026`.
+pub fn date_long(value: &str, lang: Lang) -> String {
+    use chrono::Datelike;
+    let Some(date) = parse_date(value) else { return "\u{2014}".to_string() };
+    let (day, month, year) = (date.day(), month_name(date.month(), lang), date.year());
+    match lang {
+        Lang::Nl | Lang::Fr => format!("{day} {month} {year}"),
+        Lang::En => format!("{month} {day}, {year}"),
+        Lang::De => format!("{day}. {month} {year}"),
+        Lang::Es => format!("{day} de {month} de {year}"),
+    }
 }
 
 /// Parse a typed amount. Accepts both comma and dot decimals, including

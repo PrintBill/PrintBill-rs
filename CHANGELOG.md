@@ -6,6 +6,51 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-28
+
+### Added
+
+- **Automatic import from Bambu Studio.** Slice a plate and the print appears in
+  PrintBill by itself, with name, printer, filaments, weight, print time and
+  preview. No export needed.
+- **Works while PrintBill is closed.** A small background companion starts with
+  Windows and stores every finished slice. Slices are saved to a queue first, so
+  a crash or restart does not lose them.
+- **Settings → Bambu Studio:** switch the connection, automatic import, start
+  with Windows and notifications on or off, see the status and import history,
+  test or repair the connection and retry failed slices.
+- **Repeat detection.** Slicing a plate again with other settings replaces the
+  earlier, unsettled slice. An identical slice asks for your decision instead of
+  counting it twice. A sliced file that was already received from
+  Bambu Studio is not added again by the Incoming folder.
+- **Charts in the reports,** with exact figures on hover: costs per month, cost
+  split, running total against last year, cost per project and a print calendar.
+- **Finance overview in both modes.** Revenue, costs and profit per month in
+  professional mode; spent, billed and received in personal mode. Both show
+  payments and totals per client.
+- Key figures and charts on the overview, filament and PrintFarm pages, and a
+  payment summary above the statements.
+
+### Changed
+
+- **New interface** for every page and dialog, in light and dark, with one
+  consistent style for lists, tables, forms and status labels.
+- **Settings** use tabs like the other pages. A save bar appears only when
+  something was changed.
+- The forecast uses the most recent months, whatever year is open, and estimates
+  how long the filament stock lasts.
+- Database schema 11 stores the Bambu Studio import history. Existing data is
+  upgraded automatically.
+- Clearer French, German and Spanish terms for statements, quotes and prints.
+
+### Fixed
+
+- Error messages no longer appear in Dutch when the interface is English.
+- Fields in several dialogs no longer collapse to an unreadable width.
+- An order made from a quote now starts with the status "New".
+- "Other" costs in reports and exports now include machine costs, and
+  electricity only counts in the split when it is part of the print total.
+
 ## [1.6.2] - 2026-12-23
 
 ### Fixed

@@ -61,19 +61,6 @@ impl Page {
         }
     }
 
-    pub fn subtitle(self, lang: Lang) -> &'static str {
-        match self {
-            Page::Dashboard => lang.pick("Alles wat nu aandacht nodig heeft", "Everything that needs attention now"),
-            Page::Prints => lang.pick("Alle geïmporteerde 3D-prints en hun kosten", "All imported 3D prints and their costs"),
-            Page::Import => lang.pick("Nieuwe 3MF-bestanden toevoegen", "Add new 3MF files"),
-            Page::Projects => lang.pick("Prints groeperen per project of opdracht", "Group prints per project"),
-            Page::Filaments => lang.pick("Voorraad, kleuren en prijzen per kilogram", "Stock, colours and price per kilogram"),
-            Page::Invoices => lang.pick("Afgerekende kosten en PDF-documenten", "Settled costs and PDF documents"),
-            Page::Reports => lang.pick("Jaaroverzicht, verbruik, voorspelling en financiën", "Year overview, usage, forecast and finance"),
-            Page::Business => lang.pick("Klanten, offertes, orders en printfarm", "Clients, quotes, orders and print farm"),
-            Page::Settings => lang.pick("Tarieven, mappen en weergave", "Rates, folders and appearance"),
-        }
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -237,9 +224,11 @@ pub struct App {
     pub invoices: Vec<Invoice>,
     pub events: Vec<ImportEvent>,
     pub stats: DashboardStats,
-    pub months: Vec<(String, i64)>,
+    pub months: Vec<(String, PeriodSummary)>,
     pub selected: BTreeSet<i64>,
-    pub print_focus: Option<i64>,
+    pub open_colors: Vec<(String, f64)>,
+    pub low_stock: Vec<FilamentProfile>,
+    pub bambu: crate::pages::bambu::BambuState,
     pub print_search: String,
     pub print_status: String,
     pub print_project: i64,
@@ -271,6 +260,7 @@ pub struct App {
     pub client_search: String,
     pub report_tab: usize,
     pub report_year: i32,
+    pub report_data: Option<crate::pages::reports::ReportData>,
     pub business_tab: usize,
     pub purchases: Vec<FilamentPurchase>,
     pub energy_profiles: Vec<ElectricityProfile>,
@@ -340,7 +330,9 @@ impl App {
             stats: DashboardStats::default(),
             months: Vec::new(),
             selected: BTreeSet::new(),
-            print_focus: None,
+            open_colors: Vec::new(),
+            low_stock: Vec::new(),
+            bambu: Default::default(),
             print_search: String::new(),
             print_status: String::new(),
             print_project: 0,
@@ -366,13 +358,14 @@ impl App {
             busy_message: None,
             first_run,
             updater: UpdaterState::new(),
-            settings_category: 0,
-            filament_tab: 0,
+            settings_category: std::env::var("PRINTBILL_SETTINGS_CATEGORY").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
+            filament_tab: std::env::var("PRINTBILL_START_TAB").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
             purchase_selected: None,
             client_search: String::new(),
-            report_tab: 0,
+            report_tab: std::env::var("PRINTBILL_START_TAB").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
+            report_data: None,
             report_year: chrono::Datelike::year(&chrono::Local::now()),
-            business_tab: 0,
+            business_tab: std::env::var("PRINTBILL_START_TAB").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
             purchases: Vec::new(),
             energy_profiles: Vec::new(),
             printers: Vec::new(),
@@ -413,6 +406,7 @@ impl App {
             app.start_wizard();
         }
         app.start_update_check(false);
+        app.start_bambu();
         app
     }
 
@@ -448,6 +442,7 @@ impl App {
     }
 
     pub fn reload(&mut self) {
+        self.report_data = None;
         self.reload_prints();
         self.filaments = self.db.list_filaments(&self.filament_search);
         self.projects = self.db.list_projects(&self.project_search);
@@ -455,8 +450,10 @@ impl App {
         self.events = self.db.import_events(80);
         self.stats = self.db.dashboard_stats();
         self.open_count = self.db.open_print_count();
-        self.recent_prints = self.db.list_prints(&PrintFilters { limit: Some(5), ..Default::default() });
-        self.months = self.db.costs_by_month(6);
+        self.open_colors = self.db.open_colors();
+        self.low_stock = self.db.low_stock_filaments(self.settings.low_stock_g);
+        self.recent_prints = self.db.list_prints(&PrintFilters { limit: Some(6), ..Default::default() });
+        self.months = self.db.recent_months(6);
         self.reload_extended();
         if let Some(open) = self.invoice_open.as_ref().and_then(|inv| inv.id) {
             self.invoice_open = self.db.get_invoice(open);
@@ -466,11 +463,14 @@ impl App {
     /// Refresh only the print list and the figures that depend on it.
     /// Keeps small actions fast: no reload of projects, invoices or events.
     pub fn refresh_prints(&mut self) {
+        self.report_data = None;
         self.reload_prints();
         self.stats = self.db.dashboard_stats();
         self.open_count = self.db.open_print_count();
-        self.recent_prints = self.db.list_prints(&PrintFilters { limit: Some(5), ..Default::default() });
-        self.months = self.db.costs_by_month(6);
+        self.open_colors = self.db.open_colors();
+        self.low_stock = self.db.low_stock_filaments(self.settings.low_stock_g);
+        self.recent_prints = self.db.list_prints(&PrintFilters { limit: Some(6), ..Default::default() });
+        self.months = self.db.recent_months(6);
     }
 
     pub fn reload_prints(&mut self) {
@@ -493,19 +493,6 @@ impl App {
             .filter_map(|job| job.id)
             .collect();
         self.selected.retain(|id| present.contains(id));
-        if let Some(focused) = self.print_focus {
-            if !self.prints.iter().any(|job| job.id == Some(focused)) {
-                self.print_focus = None;
-            }
-        }
-    }
-
-    pub fn open_print_ids(&self) -> Vec<i64> {
-        self.prints
-            .iter()
-            .filter(|job| job.invoice_id.is_none() && job.status != "paid")
-            .filter_map(|job| job.id)
-            .collect()
     }
 
     pub fn selected_prints(&self) -> Vec<PrintJob> {
@@ -517,10 +504,6 @@ impl App {
             .collect();
         out.sort_by(|a, b| a.imported_at.cmp(&b.imported_at));
         out
-    }
-
-    pub fn apply_theme(&self, ctx: &egui::Context) {
-        theme::apply_style(ctx, &self.pal);
     }
 
     pub fn save_settings(&mut self) {
@@ -548,8 +531,14 @@ impl App {
         }
         match draft.save(&self.db) {
             Ok(()) => {
+                let enabled = draft.bambu_enabled && !self.settings.bambu_enabled;
                 self.settings = draft.clone();
                 self.settings_draft = draft;
+                if enabled {
+                    // What was sliced while the connection was off stays out.
+                    crate::bambu::restart_since(&self.db);
+                }
+                self.sync_companion();
                 self.lang = Lang::from_code(&self.settings.ui_language);
                 self.pal = Palette::new(&self.settings.ui_accent, self.settings.dark_mode());
                 self.style_dirty = true;
@@ -819,10 +808,14 @@ impl App {
 
     /// After an import, ask for the price of every filament that has none yet.
     pub fn prompt_missing_prices(&mut self, outcomes: &[ImportOutcome]) {
+        let prints: Vec<i64> = outcomes.iter().filter(|o| o.ok()).filter_map(|o| o.print_id).collect();
+        self.prompt_prices_for(&prints);
+    }
+
+    pub fn prompt_prices_for(&mut self, prints: &[i64]) {
         let mut profiles: Vec<FilamentProfile> = Vec::new();
-        for outcome in outcomes.iter().filter(|o| o.ok()) {
-            let Some(print_id) = outcome.print_id else { continue };
-            let Some(job) = self.db.get_print(print_id) else { continue };
+        for print_id in prints {
+            let Some(job) = self.db.get_print(*print_id) else { continue };
             for filament in job.filaments.iter() {
                 let Some(profile_id) = filament.profile_id else { continue };
                 if profiles.iter().any(|p| p.id == Some(profile_id)) {
@@ -1399,6 +1392,9 @@ impl App {
                     self.selected_quote = None;
                     self.selected_order = None;
                     self.integrity = None;
+                    // Slices of before the reset must not come back.
+                    crate::bambu::restart_since(&self.db);
+                    self.sync_companion();
                     self.settings_message = Some(self.lang.tr("Database wiped. All data and settings are back to their defaults.").to_string());
                     self.paths.log_line("reset database: success");
                     self.toast(
@@ -1479,6 +1475,7 @@ impl App {
     }
 
     fn tick(&mut self, ctx: &egui::Context) {
+        self.poll_bambu(ctx);
         self.poll_updater(ctx);
         self.toasts.retain(|toast| toast.at.elapsed() < Duration::from_secs(7));
         if !self.toasts.is_empty() {
@@ -1543,173 +1540,106 @@ impl App {
         let pal = self.pal.clone();
         let narrow = ctx.screen_rect().width() < 980.0;
         egui::SidePanel::left("sidebar")
-            .exact_width(if narrow { 212.0 } else { 242.0 })
+            .exact_width(if narrow { 212.0 } else { 224.0 })
             .resizable(false)
-            .frame(
-                egui::Frame::none()
-                    .fill(pal.sidebar)
-                    .inner_margin(egui::Margin {
-                        left: 14.0,
-                        right: 14.0,
-                        top: 20.0,
-                        bottom: 16.0,
-                    }),
-            )
+            .show_separator_line(false)
+            .frame(egui::Frame::none().fill(pal.bg).inner_margin(egui::Margin { left: 12.0, right: 12.0, top: 18.0, bottom: 14.0 }))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
+                    ui.add_space(6.0);
                     if self.logo_texture.is_none() {
                         if let Ok(image) = image::load_from_memory(include_bytes!("../assets/logo.png")) {
                             let image = image.thumbnail(160, 160).to_rgba8();
                             let size = [image.width() as usize, image.height() as usize];
                             let color = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
-                            self.logo_texture = Some(ctx.load_texture(
-                                "printbill-sidebar-logo",
-                                color,
-                                egui::TextureOptions::LINEAR,
-                            ));
+                            self.logo_texture =
+                                Some(ctx.load_texture("printbill-sidebar-logo", color, egui::TextureOptions::LINEAR));
                         }
                     }
                     if let Some(texture) = &self.logo_texture {
-                        ui.add(
-                            egui::Image::from_texture(texture)
-                                .fit_to_exact_size(Vec2::splat(40.0)),
-                        );
-                    } else {
-                        let (rect, _) =
-                            ui.allocate_exact_size(Vec2::splat(40.0), egui::Sense::hover());
-                        ui.painter().rect_filled(rect, 9.0, pal.accent);
-                        ui.painter().text(
-                            rect.center(),
-                            egui::Align2::CENTER_CENTER,
-                            "PB",
-                            egui::FontId::new(15.0, theme::bold()),
-                            Color32::WHITE,
-                        );
+                        ui.add(egui::Image::from_texture(texture).fit_to_exact_size(Vec2::splat(32.0)));
                     }
-                    ui.add_space(4.0);
-                    ui.vertical(|ui| {
-                        ui.label(
-                            RichText::new("PrintBill")
-                                .size(19.0)
-                                .family(theme::bold())
-                                .color(pal.sidebar_text),
-                        );
-                        ui.label(
-                            RichText::new(self.t("3D-PRINTADMINISTRATIE", "3D PRINT ADMINISTRATION"))
-                                .size(8.5)
-                                .family(theme::bold())
-                                .color(pal.sidebar_muted),
-                        );
-                    });
+                    ui.label(RichText::new("PrintBill").size(18.0).family(theme::bold()).color(pal.text));
                 });
-                ui.add_space(14.0);
-                let (line_rect, _) = ui.allocate_exact_size(
-                    Vec2::new(ui.available_width(), 3.0),
-                    egui::Sense::hover(),
-                );
-                let half = line_rect.width() * 0.58;
-                let left = egui::Rect::from_min_size(line_rect.min, Vec2::new(half, 3.0));
-                let right = egui::Rect::from_min_size(
-                    egui::pos2(line_rect.left() + half, line_rect.top()),
-                    Vec2::new(line_rect.width() - half, 3.0),
-                );
-                ui.painter().rect_filled(left, 1.5, pal.accent);
-                ui.painter().rect_filled(right, 1.5, pal.brand_cyan);
-                ui.add_space(20.0);
+                ui.add_space(18.0);
 
-                let open_count = self.open_count;
-                let mut items: Vec<(Page, theme::Icon, &str, Option<i64>)> = vec![
-                    (Page::Dashboard, theme::Icon::Dashboard, self.t("Overzicht", "Overview"), None),
-                    (Page::Prints, theme::Icon::Prints, self.t("Printgeschiedenis", "Print history"), Some(open_count)),
-                    (Page::Import, theme::Icon::Import, self.t("Importeren", "Import"), None),
-                    (Page::Projects, theme::Icon::Projects, self.t("Projecten", "Projects"), None),
-                    (Page::Filaments, theme::Icon::Filament, self.t("Filamenten", "Filaments"), None),
-                    (Page::Invoices, theme::Icon::Invoices, self.t("Afrekeningen", "Statements"), Some(self.invoices.len() as i64)),
-                    (Page::Reports, theme::Icon::Chart, self.t("Rapporten", "Reports"), None),
+                ui.spacing_mut().item_spacing.y = 2.0;
+                let mut items: Vec<(Page, theme::Icon, Option<i64>)> = vec![
+                    (Page::Dashboard, theme::Icon::Dashboard, None),
+                    (Page::Prints, theme::Icon::Prints, Some(self.open_count)),
+                    (Page::Import, theme::Icon::Import, Some(self.slices_waiting())),
+                    (Page::Projects, theme::Icon::Projects, None),
+                    (Page::Filaments, theme::Icon::Filament, None),
+                    (Page::Invoices, theme::Icon::Invoices, None),
+                    (Page::Reports, theme::Icon::Chart, None),
                 ];
                 if self.settings.is_professional() {
-                    items.push((Page::Business, theme::Icon::Business, self.t("Zakelijk", "Business"), None));
+                    items.push((Page::Business, theme::Icon::Business, None));
                 }
-                items.push((Page::Settings, theme::Icon::Settings, self.t("Instellingen", "Settings"), None));
-                for (page, icon, label, badge) in items {
-                    if theme::nav_item(ui, &pal, icon, label, self.page == page, badge).clicked() {
-                        self.page = page;
-                        if page == Page::Settings {
-                            self.settings_draft = self.settings.clone();
-                            self.settings_message = None;
-                        }
-                        if page == Page::Invoices {
-                            self.invoice_open = None;
-                        }
-                        if page == Page::Reports {
-                            self.report_year = chrono::Datelike::year(&chrono::Local::now());
-                        }
+                items.push((Page::Settings, theme::Icon::Settings, None));
+                for (page, icon, badge) in items {
+                    if theme::nav_item(ui, &pal, icon, page.title(self.lang), self.page == page, badge).clicked() {
+                        self.open_page(page);
                     }
-                    ui.add_space(1.0);
                 }
 
-                let footer_starts = ui.cursor().top();
-                let compact_footer = ctx.screen_rect().bottom() - footer_starts < 170.0;
-                let version_line = |ui: &mut egui::Ui| {
+                // The footer needs about 100 px; a very low window drops it.
+                if ui.available_height() < 100.0 {
+                    return;
+                }
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
                     ui.horizontal(|ui| {
-                        let (rect, _) = ui.allocate_exact_size(Vec2::splat(10.0), egui::Sense::hover());
-                        ui.painter().circle_filled(rect.center(), 3.0, pal.brand_cyan);
+                        ui.add_space(8.0);
                         ui.label(
                             RichText::new(format!("{} {}", self.t("Versie", "Version"), crate::paths::APP_VERSION))
-                                .size(10.5)
-                                .color(pal.sidebar_muted),
+                                .size(11.0)
+                                .color(pal.muted),
                         );
                     });
-                };
-                if compact_footer {
-                    ui.add_space(6.0);
-                    version_line(ui);
-                } else {
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                    version_line(ui);
-                    ui.add_space(10.0);
-                    let button = egui::Button::new(
-                        RichText::new(format!("{}  \u{2197}", self.t("Open datamap", "Open data folder")))
-                            .size(12.0)
-                            .family(theme::bold())
-                            .color(pal.sidebar_text),
-                    )
-                    .fill(theme::alpha(Color32::WHITE, 12))
-                    .stroke(egui::Stroke::new(1.0, theme::alpha(Color32::WHITE, 26)))
-                    .rounding(7.0)
-                    .min_size(Vec2::new(ui.available_width(), 32.0));
-                    if ui.add(button).clicked() {
+                    if theme::nav_item(ui, &pal, theme::Icon::Folder, self.t("Datamap", "Data folder"), false, None).clicked() {
                         open_in_explorer(&self.paths.base);
                     }
-                    ui.add_space(10.0);
-                    let folder = self.paths.base.display().to_string();
-                    let short = if folder.chars().count() > 32 {
-                        format!("...{}", folder.chars().rev().take(29).collect::<String>().chars().rev().collect::<String>())
-                    } else {
-                        folder
-                    };
-                    ui.add(
-                        egui::Label::new(RichText::new(short).size(10.0).color(pal.sidebar_muted))
-                            .wrap(),
+                    let (color, text) = self.bambu_state();
+                    let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 46.0), egui::Sense::click());
+                    if response.hovered() || response.has_focus() {
+                        ui.painter().rect_filled(rect, 8.0, theme::alpha(pal.surface, 120));
+                    }
+                    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("Bambu Studio: {text}")));
+                    ui.painter().circle_filled(egui::pos2(rect.left() + 21.0, rect.top() + 15.0), 4.5, color);
+                    ui.painter().text(
+                        rect.left_top() + Vec2::new(41.0, 7.0),
+                        egui::Align2::LEFT_TOP,
+                        "Bambu Studio",
+                        egui::FontId::new(12.5, theme::bold()),
+                        pal.text,
                     );
-                    ui.add_space(4.0);
-                    ui.label(
-                        RichText::new(self.t("LOKALE OPSLAG", "LOCAL STORAGE"))
-                            .size(9.0)
-                            .family(theme::bold())
-                            .color(pal.sidebar_muted),
+                    ui.painter().text(
+                        rect.left_top() + Vec2::new(41.0, 25.0),
+                        egui::Align2::LEFT_TOP,
+                        text,
+                        egui::FontId::proportional(11.0),
+                        pal.muted,
                     );
-                    ui.add_space(10.0);
-                    let (rect, _) = ui.allocate_exact_size(
-                        Vec2::new(ui.available_width(), 1.0),
-                        egui::Sense::hover(),
-                    );
-                    ui.painter()
-                        .rect_filled(rect, 0.0, theme::alpha(Color32::WHITE, 24));
-                    ui.add_space(10.0);
+                    if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        self.open_page(Page::Settings);
+                        self.settings_category = crate::pages::settings_page::BAMBU_CATEGORY;
+                    }
                 });
-                }
             });
+    }
+
+    pub fn open_page(&mut self, page: Page) {
+        self.page = page;
+        match page {
+            Page::Settings => {
+                self.settings_draft = self.settings.clone();
+                self.settings_message = None;
+            }
+            Page::Invoices => self.invoice_open = None,
+            Page::Reports => self.report_year = chrono::Datelike::year(&chrono::Local::now()),
+            _ => {}
+        }
     }
 
     /// Toasts are painted directly on a dedicated overlay layer without any
@@ -1724,7 +1654,7 @@ impl App {
         let pal = &self.pal;
         let screen = ctx.screen_rect();
         let max_width = (screen.width() - 48.0).clamp(220.0, 420.0);
-        let text_max = (max_width - 44.0).max(120.0);
+        let text_max = (max_width - 48.0).max(120.0);
         let layer_id = egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("printbill_toasts"));
         let painter = ctx.layer_painter(layer_id);
         let mut bottom = screen.bottom() - 24.0;
@@ -1741,7 +1671,7 @@ impl App {
                 pal.text,
                 text_max,
             );
-            let width = (galley.size().x.ceil() + 44.0).clamp(120.0, max_width);
+            let width = (galley.size().x.ceil() + 48.0).clamp(120.0, max_width);
             let height = (galley.size().y + 22.0).max(42.0).ceil();
             let rect = egui::Rect::from_min_size(
                 egui::pos2(screen.right() - 24.0 - width, bottom - height),
@@ -1765,14 +1695,10 @@ impl App {
                 pal.surface,
                 egui::Stroke::new(1.0, pal.border),
             );
-            let bar = egui::Rect::from_min_size(
-                egui::pos2(rect.left() + 12.0, rect.center().y - 10.0),
-                Vec2::new(4.0, 20.0),
-            );
-            painter.rect_filled(bar, 2.0, color);
+            painter.circle_filled(egui::pos2(rect.left() + 15.0, rect.center().y), 4.0, color);
             painter.galley(
                 egui::pos2(
-                    rect.left() + 24.0,
+                    rect.left() + 28.0,
                     rect.center().y - galley.size().y / 2.0,
                 ),
                 galley,
@@ -1795,20 +1721,28 @@ impl eframe::App for App {
 
         let pal = self.pal.clone();
         let narrow = ctx.screen_rect().width() < 980.0;
-        let side_margin = if narrow { 18.0 } else { 34.0 };
         egui::CentralPanel::default()
-            .frame(
-                egui::Frame::none()
-                    .fill(pal.bg)
-                    .inner_margin(egui::Margin { left: side_margin, right: side_margin, top: 26.0, bottom: 18.0 }),
-            )
+            .frame(egui::Frame::none().fill(pal.bg))
             .show(ctx, |ui| {
+                // The work sheet: everything of the current page lies on it.
+                let sheet = ui.max_rect().with_max_y(ui.max_rect().bottom() + 20.0).with_max_x(ui.max_rect().right() + 20.0);
+                let sheet = sheet.with_min_y(sheet.top() + 8.0);
+                ui.painter().rect(sheet, 12.0, pal.surface, egui::Stroke::new(1.0, pal.border));
+                let margin = if narrow { 20.0 } else { 36.0 };
+                let content = egui::Rect::from_min_max(
+                    sheet.min + Vec2::new(margin, 18.0),
+                    ui.max_rect().max - Vec2::new(12.0, 0.0),
+                );
+                let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(content));
                 // Both directions scroll as a fallback when a window is very
                 // small, so no control can be cut off.
                 egui::ScrollArea::both()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        ui.set_min_width(ui.available_width());
+                        // Long lines are hard to follow, so very wide windows keep a margin.
+                        let width = (ui.available_width() - margin + 12.0).min(1400.0);
+                        ui.set_min_width(width);
+                        ui.set_max_width(width);
                         match self.page {
                             Page::Dashboard => self.page_dashboard(ui),
                             Page::Prints => self.page_prints(ui),
@@ -1875,20 +1809,11 @@ pub fn page_header(
     mut actions: impl FnMut(&mut egui::Ui),
 ) {
     let compact = ui.available_width() < 700.0;
-    let mut draw_title = |ui: &mut egui::Ui| {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 12.0;
-            let (bar, _) = ui.allocate_exact_size(Vec2::new(3.0, 46.0), egui::Sense::hover());
-            ui.painter().rect_filled(bar, 1.5, palette.accent);
-            ui.vertical(|ui| {
-                ui.label(
-                    RichText::new(title)
-                        .size(if compact { 23.0 } else { 28.0 })
-                        .family(theme::bold())
-                        .color(palette.text),
-                );
-                ui.label(RichText::new(subtitle).size(12.5).color(palette.muted));
-            });
+    let draw_title = |ui: &mut egui::Ui| {
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 1.0;
+            ui.label(RichText::new(title).size(24.0).family(theme::bold()).color(palette.text));
+            ui.label(RichText::new(subtitle).size(12.5).color(palette.muted));
         });
     };
     if compact {
@@ -1906,18 +1831,17 @@ pub fn page_header(
             actions(ui);
         });
     });
-    ui.add_space(22.0);
+    ui.add_space(18.0);
 }
 
 pub fn thumbnail(ui: &mut egui::Ui, thumbs: &mut Thumbs, path: &str, size: f32, palette: &Palette) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
     ui.painter().rect_filled(rect, 7.0, palette.surface_alt);
-    ui.painter().rect_stroke(
-        rect,
-        7.0,
-        egui::Stroke::new(1.0, theme::alpha(palette.border, 170)),
-    );
     if let Some(texture) = thumbs.get(ui.ctx(), path) {
+        if palette.dark {
+            // Black models would disappear on a dark surface.
+            ui.painter().rect_filled(rect, 7.0, theme::mix(palette.text, palette.surface, 0.45));
+        }
         let image = egui::Image::new(egui::load::SizedTexture::new(texture.id(), rect.size()))
             .rounding(7.0);
         image.paint_at(ui, rect);

@@ -52,12 +52,12 @@ pub struct ThreeMfData {
 
 pub type ThreeMfResult<T> = Result<T, String>;
 
-fn local_name(name: &[u8]) -> String {
+pub fn local_name(name: &[u8]) -> String {
     let text = String::from_utf8_lossy(name);
     text.rsplit(['}', ':']).next().unwrap_or(&text).to_lowercase()
 }
 
-fn attr(element: &BytesStart<'_>, key: &str) -> String {
+pub fn attr(element: &BytesStart<'_>, key: &str) -> String {
     for item in element.attributes().flatten() {
         if local_name(item.key.as_ref()) == key {
             return String::from_utf8_lossy(&item.value).to_string();
@@ -126,6 +126,7 @@ pub fn parse_duration(value: &str) -> Option<f64> {
         if !number.is_empty() {
             if let Ok(amount) = number.parse::<f64>() {
                 let factor = match unit.as_str() {
+                    "days" | "day" | "d" => 86400.0,
                     "hours" | "hour" | "hrs" | "hr" | "h" | "uur" | "u" => 3600.0,
                     "minutes" | "minute" | "mins" | "min" | "m" => 60.0,
                     "seconds" | "second" | "secs" | "sec" | "s" => 1.0,
@@ -144,7 +145,8 @@ pub fn parse_duration(value: &str) -> Option<f64> {
     if !number.is_empty() {
         if let Ok(amount) = number.parse::<f64>() {
             let factor = match unit.as_str() {
-                "hours" | "hour" | "hrs" | "hr" | "h" | "uur" | "u" => 3600.0,
+                "days" | "day" | "d" => 86400.0,
+                    "hours" | "hour" | "hrs" | "hr" | "h" | "uur" | "u" => 3600.0,
                 "minutes" | "minute" | "mins" | "min" | "m" => 60.0,
                 "seconds" | "second" | "secs" | "sec" | "s" => 1.0,
                 _ => 0.0,
@@ -211,7 +213,7 @@ fn at(values: &[String], index: usize) -> String {
     }
 }
 
-fn clean_profile_name(value: &str) -> String {
+pub fn clean_profile_name(value: &str) -> String {
     let mut name = value.split('@').next().unwrap_or("").trim().to_string();
     for prefix in ["Bambu Lab ", "Bambu ", "Generic "] {
         if name.to_lowercase().starts_with(&prefix.to_lowercase()) {

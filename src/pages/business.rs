@@ -8,6 +8,7 @@ use crate::app::{page_header, App, ConfirmAction, ToastKind};
 use crate::format;
 use crate::i18n::Lang;
 use crate::models::*;
+use crate::pages::charts::{self, Figure, Rank, Unit};
 use crate::pages::widgets;
 use crate::theme;
 
@@ -81,18 +82,11 @@ impl App {
 
         match self.business_tab {
             0 => {
-                egui::Frame::none()
-                    .fill(pal.surface)
-                    .rounding(10.0)
-                    .stroke(egui::Stroke::new(1.0, pal.border))
-                    .inner_margin(egui::Margin::symmetric(14.0, 8.0))
-                    .show(ui, |ui| {
                         let hint = self.t("Zoek op naam, contact of plaats", "Search by name, contact or city");
                         if theme::search_field(ui, &pal, &mut self.client_search, hint, 320.0) {
                             self.clients = self.db.list_clients(true, &self.client_search);
                             reload_clients = true;
                         }
-                    });
                 ui.add_space(12.0);
                 let headers = vec![
                     self.t("Klant", "Client").to_string(),
@@ -124,7 +118,7 @@ impl App {
                     let Some(id) = client.id else { return };
                     theme::plain_card(&pal).show(ui, |ui| {
                         let full = ui.available_width();
-                        theme::constrain_width(ui, (full - 28.0).max(160.0));
+                        theme::constrain_width(ui, full);
                         ui.horizontal(|ui| {
                             ui.vertical(|ui| {
                                 ui.label(RichText::new(&client.name).size(15.0).family(theme::bold()).color(pal.text));
@@ -241,7 +235,7 @@ impl App {
                     let (excl, vat, incl) = quote.vat_breakdown();
                     theme::plain_card(&pal).show(ui, |ui| {
                         let full = ui.available_width();
-                        theme::constrain_width(ui, (full - 28.0).max(160.0));
+                        theme::constrain_width(ui, full);
                         ui.horizontal(|ui| {
                             ui.vertical(|ui| {
                                 ui.label(RichText::new(format!("{} - {}", quote.quote_number, quote.title)).size(14.5).family(theme::bold()).color(pal.text));
@@ -263,7 +257,7 @@ impl App {
                         });
                         ui.add_space(6.0);
                         ui.horizontal_wrapped(|ui| {
-                            ui.label(RichText::new(self.t("Status:", "Status:")).size(11.0).color(pal.muted));
+                            ui.label(RichText::new(self.t("Status:", "Status:")).size(12.0).color(pal.muted));
                             for (status, label) in [
                                 ("draft", self.t("Concept", "Draft")),
                                 ("sent", self.t("Verzonden", "Sent")),
@@ -367,7 +361,7 @@ impl App {
                     let (excl, vat, incl) = order.vat_breakdown();
                     theme::plain_card(&pal).show(ui, |ui| {
                         let full = ui.available_width();
-                        theme::constrain_width(ui, (full - 28.0).max(160.0));
+                        theme::constrain_width(ui, full);
                         ui.horizontal(|ui| {
                             ui.vertical(|ui| {
                                 ui.label(RichText::new(format!("{} - {}", order.order_number, order.title)).size(14.5).family(theme::bold()).color(pal.text));
@@ -386,7 +380,7 @@ impl App {
                         });
                         ui.add_space(6.0);
                         ui.horizontal_wrapped(|ui| {
-                            ui.label(RichText::new(self.t("Status:", "Status:")).size(11.0).color(pal.muted));
+                            ui.label(RichText::new(self.t("Status:", "Status:")).size(12.0).color(pal.muted));
                             for (status, label) in [
                                 ("new", self.t("Nieuw", "New")),
                                 ("in_progress", self.t("In uitvoering", "In progress")),
@@ -394,7 +388,7 @@ impl App {
                                 ("delivered", self.t("Geleverd", "Delivered")),
                                 ("cancelled", self.t("Geannuleerd", "Cancelled")),
                             ] {
-                                if theme::chip(ui, &pal, label, order.status == status).clicked() {
+                                if theme::chip(ui, &pal, label, order_status_label(&order.status, self.lang) == label).clicked() {
                                     order_status = Some((id, status));
                                 }
                             }
@@ -460,13 +454,7 @@ impl App {
                 }
             }
             _ => {
-                let (add, delete) = self.print_farm_tab(ui, &pal);
-                if add {
-                    add_printer = true;
-                }
-                if let Some(id) = delete {
-                    delete_printer = Some(id);
-                }
+                delete_printer = self.print_farm_tab(ui, &pal);
             }
         }
 
@@ -548,8 +536,7 @@ impl App {
         }
     }
 
-    fn print_farm_tab(&mut self, ui: &mut egui::Ui, pal: &theme::Palette) -> (bool, Option<i64>) {
-        let mut add_printer = false;
+    fn print_farm_tab(&mut self, ui: &mut egui::Ui, pal: &theme::Palette) -> Option<i64> {
         let mut delete_printer: Option<i64> = None;
         let usage = self.db.printer_usage();
         let printers = self.printers.clone();
@@ -560,53 +547,56 @@ impl App {
         let total_energy: i64 = usage.iter().map(|u| u.energy_cents).sum();
         let total_cost: i64 = usage.iter().map(|u| u.total_cents).sum();
 
-        widgets::metrics(
+        charts::figures(
             ui,
             pal,
             &[
-                (self.t("Actieve printers", "Active printers"), format!("{} / {}", active, printers.len()), Some(pal.success)),
-                (self.t("Totaal prints", "Total prints"), total_prints.to_string(), None),
-                (self.t("Totale printtijd", "Total print time"), format::duration_for(total_time, self.lang).to_string(), None),
-                (self.t("Gecombineerd verbruik", "Combined usage"), format!("{} kWh", format::number(total_kwh, 2)), Some(pal.warning)),
-                (self.t("Elektriciteitskosten", "Electricity costs"), format::money(total_energy), None),
-                (self.t("Totale printkosten", "Total print costs"), format::money(total_cost), Some(pal.accent)),
+                Figure::plain(self.t("Actieve printers", "Active printers"), format!("{} / {}", active, printers.len()), String::new()),
+                Figure::plain(self.t("Totale printkosten", "Total print costs"), format::money(total_cost), format!("{total_prints} {}", self.t("prints", "prints"))),
+                Figure::plain(self.t("Totale printtijd", "Total print time"), format::duration_for(total_time, self.lang).to_string(), String::new()),
+                Figure::plain(self.t("Gecombineerd verbruik", "Combined usage"), format!("{} kWh", format::number(total_kwh, 2)), format::money(total_energy)),
             ],
         );
-        ui.add_space(12.0);
-        theme::banner(pal, pal.info).show(ui, |ui| {
-            let full = ui.available_width();
-            theme::constrain_width(ui, (full - 26.0).max(160.0));
-            ui.label(
+        ui.add_space(6.0);
+        ui.add(
+            egui::Label::new(
                 RichText::new(self.t(
                     "Verbruik en kosten zijn berekend uit de opgeslagen prints en hun eigen tarief- en vermogensgegevens. Het zijn schattingen, geen metingen.",
                     "Usage and costs are calculated from stored prints and their own tariff and power snapshots. They are estimates, not measurements.",
                 ))
-                .size(11.5)
-                .color(pal.info),
+                .size(12.0)
+                .color(pal.muted),
+            )
+            .wrap(),
+        );
+        ui.add_space(14.0);
+        if !usage.is_empty() {
+            let ranks = |value: fn(&PrinterUsage) -> i64| -> Vec<Rank> {
+                let mut ranks: Vec<Rank> = usage
+                    .iter()
+                    .map(|u| Rank { name: u.printer_name.clone(), hex: None, value: value(u) as f64, note: format!("{} {}", u.print_count, self.t("prints", "prints")) })
+                    .collect();
+                ranks.sort_by(|a, b| b.value.total_cmp(&a.value));
+                ranks
+            };
+            let (time, cost) = (ranks(|u| u.time_seconds), ranks(|u| u.total_cents));
+            charts::pair(
+                ui,
+                0.5,
+                |ui| charts::panel(ui, pal, self.t("Printtijd per printer", "Print time per printer"), "", |ui| charts::ranking(ui, pal, &time, Unit::Time, 8)),
+                |ui| charts::panel(ui, pal, self.t("Kosten per printer", "Cost per printer"), "", |ui| charts::ranking(ui, pal, &cost, Unit::Money, 8)),
             );
-        });
-        ui.add_space(12.0);
-        theme::card(pal).show(ui, |ui| {
-            let full = ui.available_width();
-            theme::constrain_width(ui, theme::card_content_width(full));
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(RichText::new(self.t("Printers", "Printers")).size(14.0).family(theme::bold()).color(pal.text));
-                    ui.label(
-                        RichText::new(self.t(
-                            "Voeg een printer toe of verwijder een printer. De uitgebreide instellingen staan bij Instellingen > Printer.",
-                            "Add or remove a printer. Detailed settings are under Settings > Printer.",
-                        ))
-                        .size(11.5)
-                        .color(pal.muted),
-                    );
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if theme::primary(ui, pal, self.t("Printer toevoegen", "Add printer")).clicked() {
-                        add_printer = true;
-                    }
-                });
-            });
+        }
+        ui.scope(|ui| {
+            widgets::section(ui, pal, self.t("Printers", "Printers"));
+            ui.label(
+                RichText::new(self.t(
+                    "Voeg een printer toe of verwijder een printer. De uitgebreide instellingen staan bij Instellingen > Printer.",
+                    "Add or remove a printer. Detailed settings are under Settings > Printer.",
+                ))
+                .size(12.0)
+                .color(pal.muted),
+            );
             if !printers.is_empty() {
                 ui.add_space(8.0);
                 for printer in &printers {
@@ -622,14 +612,11 @@ impl App {
                         format!("{}  \u{00b7}  {}", printer.name, model)
                     };
                     egui::Frame::none()
-                        .fill(pal.surface_alt)
-                        .rounding(8.0)
-                        .stroke(egui::Stroke::new(1.0, theme::alpha(pal.border, 160)))
-                        .inner_margin(egui::Margin::symmetric(10.0, 8.0))
+                        .inner_margin(egui::Margin::symmetric(0.0, 8.0))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.vertical(|ui| {
-                                    ui.label(RichText::new(title).size(12.0).family(theme::bold()).color(pal.text));
+                                    ui.label(RichText::new(title).size(13.0).family(theme::bold()).color(pal.text));
                                     ui.label(
                                         RichText::new(format!(
                                             "{}  \u{00b7}  {} W  \u{00b7}  {}: {}",
@@ -638,7 +625,7 @@ impl App {
                                             self.t("Energieprofiel", "Electricity profile"),
                                             profile_name
                                         ))
-                                        .size(10.5)
+                                        .size(11.5)
                                         .color(pal.muted),
                                     );
                                 });
@@ -649,7 +636,7 @@ impl App {
                                 });
                             });
                         });
-                    ui.add_space(4.0);
+                    theme::divider(ui, pal);
                 }
             }
         });
@@ -658,15 +645,11 @@ impl App {
         if printers.is_empty() {
             theme::card(pal).show(ui, |ui| {
                 let full = ui.available_width();
-                theme::constrain_width(ui, theme::card_content_width(full));
+                theme::constrain_width(ui, full);
                 ui.label(RichText::new(self.t("Nog geen printers", "No printers yet")).size(14.0).family(theme::bold()).color(pal.text));
-                ui.label(RichText::new(self.t("Voeg een printer toe om de printfarm te zien.", "Add a printer to see the print farm.")).size(11.8).color(pal.muted));
-                ui.add_space(8.0);
-                if theme::primary(ui, pal, self.t("Printer toevoegen", "Add printer")).clicked() {
-                    add_printer = true;
-                }
+                ui.label(RichText::new(self.t("Voeg een printer toe om de printfarm te zien.", "Add a printer to see the print farm.")).size(12.0).color(pal.muted));
             });
-            return (add_printer, delete_printer);
+            return delete_printer;
         }
 
         let headers = vec![
@@ -747,7 +730,7 @@ impl App {
                     );
                 });
         }
-        (add_printer, delete_printer)
+        delete_printer
     }
 
     fn section_heading(&self, ui: &mut egui::Ui, pal: &theme::Palette, text: &str) {

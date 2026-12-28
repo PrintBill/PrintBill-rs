@@ -5,7 +5,7 @@
 ; Uninstaller: user data is kept by default.
 
 #define MyAppName "PrintBill"
-#define MyAppVersion "1.6.2"
+#define MyAppVersion "1.7.0"
 #define MyAppPublisher "PrintBill"
 #define MyAppExeName "PrintBill.exe"
 
@@ -19,7 +19,7 @@ DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 OutputDir=..\dist
-OutputBaseFilename=PrintBill-Setup-1.6.2
+OutputBaseFilename=PrintBill-Setup-1.7.0
 SetupIconFile=..\assets\app.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2/max
@@ -34,7 +34,7 @@ CloseApplications=yes
 RestartApplications=no
 AllowNoIcons=yes
 SetupLogging=yes
-VersionInfoVersion=1.6.2.0
+VersionInfoVersion=1.7.0.0
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription=PrintBill installer
 VersionInfoProductName={#MyAppName}
@@ -61,6 +61,9 @@ Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
+; Watches Bambu Studio in the background, also after a silent update. It runs
+; as the signed-in user, because the data and Bambu Studio belong to that user.
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--companion-sync"; Flags: runasoriginaluser
 ; The app creates its data folder in %LOCALAPPDATA% on first start.
 Filename: "{app}\{#MyAppExeName}"; Description: "Start {#MyAppName}"; Flags: nowait postinstall skipifsilent
 
@@ -83,6 +86,43 @@ begin
     Delete(Result, Length(Result), 1);
 end;
 
+// Ask the background companion to finish and close. AppMutex covers only the
+// PrintBill window itself.
+procedure StopCompanion;
+var
+  Attempt: Integer;
+  Window: HWND;
+begin
+  for Attempt := 1 to 100 do
+  begin
+    Window := FindWindowByClassName('PrintBill.Companion');
+    if Window = 0 then
+      Break;
+    PostMessage(Window, 16 { WM_CLOSE }, 0, 0);
+    Sleep(100);
+  end;
+  if Attempt > 1 then
+    Sleep(500);
+end;
+
+// The startup entry belongs to the signed-in user, who can be someone else
+// than the administrator that confirmed the uninstall.
+procedure RemoveStartupEntries;
+var
+  Users: TArrayOfString;
+  Index: Integer;
+  Key: String;
+begin
+  if not RegGetSubkeyNames(HKEY_USERS, '', Users) then
+    Exit;
+  Key := '\Software\Microsoft\Windows\CurrentVersion\';
+  for Index := 0 to GetArrayLength(Users) - 1 do
+  begin
+    RegDeleteValue(HKEY_USERS, Users[Index] + Key + 'Run', 'PrintBill Companion');
+    RegDeleteValue(HKEY_USERS, Users[Index] + Key + 'Explorer\StartupApproved\Run', 'PrintBill Companion');
+  end;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ChosenDir: String;
@@ -90,7 +130,9 @@ begin
   Result := '';
   ChosenDir := StripTrailingSlash(ExpandConstant('{app}'));
   if CompareText(ChosenDir, StripTrailingSlash(PrintBillDataDir())) = 0 then
-    Result := 'Choose a program folder other than the PrintBill data folder.';
+    Result := 'Choose a program folder other than the PrintBill data folder.'
+  else
+    StopCompanion;
 end;
 
 procedure StopPrintBill;
@@ -132,6 +174,8 @@ begin
   RemoveIfEmpty(DataDir + '\Archive\Thumbnails');
   RemoveIfEmpty(DataDir + '\Archive');
   RemoveIfEmpty(DataDir + '\Database');
+  RemoveIfEmpty(DataDir + '\Queue\Failed');
+  RemoveIfEmpty(DataDir + '\Queue');
   RemoveIfEmpty(DataDir + '\Logs');
   RemoveIfEmpty(DataDir + '\Backups');
   RemoveIfEmpty(DataDir);
@@ -201,7 +245,9 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then
   begin
+    StopCompanion;
     StopPrintBill;
+    RemoveStartupEntries;
     Exit;
   end;
 

@@ -2,7 +2,9 @@
 
 mod app;
 mod app_more;
+mod bambu;
 mod calc;
+mod companion;
 mod db;
 mod db_more;
 mod format;
@@ -22,25 +24,28 @@ use std::sync::Arc;
 
 use eframe::egui;
 
+/// Segoe UI is part of Windows. DejaVu is the fallback for missing characters
+/// and for the unlikely case that the Windows font cannot be read.
 fn install_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
-    fonts.font_data.insert(
-        "printbill".to_owned(),
-        egui::FontData::from_static(include_bytes!("../assets/fonts/DejaVuSans.ttf")),
-    );
-    fonts.font_data.insert(
-        "printbill-bold".to_owned(),
-        egui::FontData::from_static(include_bytes!("../assets/fonts/DejaVuSans-Bold.ttf")),
-    );
-    fonts
-        .families
-        .entry(egui::FontFamily::Proportional)
-        .or_default()
-        .insert(0, "printbill".to_owned());
-    fonts.families.insert(
-        egui::FontFamily::Name(Arc::from("bold")),
-        vec!["printbill-bold".to_owned(), "printbill".to_owned()],
-    );
+    let windows = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+    let mut add = |name: &str, file: &str, fallback: &'static [u8]| {
+        let mut names = Vec::new();
+        if let Ok(bytes) = std::fs::read(std::path::Path::new(&windows).join("Fonts").join(file)) {
+            let system = format!("{name}-system");
+            // Segoe UI is drawn smaller than DejaVu at the same size.
+            let tweak = egui::FontTweak { scale: 1.1, ..Default::default() };
+            fonts.font_data.insert(system.clone(), egui::FontData::from_owned(bytes).tweak(tweak));
+            names.push(system);
+        }
+        fonts.font_data.insert(name.to_owned(), egui::FontData::from_static(fallback));
+        names.push(name.to_owned());
+        names
+    };
+    let regular = add("printbill", "segoeui.ttf", include_bytes!("../assets/fonts/DejaVuSans.ttf"));
+    let bold = add("printbill-bold", "seguisb.ttf", include_bytes!("../assets/fonts/DejaVuSans-Bold.ttf"));
+    fonts.families.entry(egui::FontFamily::Proportional).or_default().splice(0..0, regular);
+    fonts.families.insert(egui::FontFamily::Name(Arc::from("bold")), bold);
     ctx.set_fonts(fonts);
 }
 
@@ -93,6 +98,24 @@ fn claim_single_instance() -> bool {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    match args.get(1).map(String::as_str) {
+        Some("--companion") => return companion::run(),
+        // Used by the installer: start the companion again after an update.
+        Some("--companion-sync") => {
+            let paths = paths::Paths::new();
+            let mut settings = settings::AppSettings::defaults(&paths);
+            if paths.db_file().is_file() {
+                if let Ok(db) = db::Db::open(&paths.db_file()) {
+                    settings.load(&db);
+                }
+            }
+            if let Err(error) = companion::sync(&settings, &paths) {
+                paths.log_line(&format!("companion could not be started: {error}"));
+            }
+            return;
+        }
+        _ => {}
+    }
     if let Some(position) = args.iter().position(|arg| arg == "--inspect") {
         if let Some(path) = args.get(position + 1) {
             match three_mf::read_3mf(std::path::Path::new(path)) {

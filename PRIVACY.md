@@ -14,12 +14,22 @@ under `%LOCALAPPDATA%\PrintBill`:
 - generated PDF statements in `Invoices`;
 - imported source files and print images in `Incoming`, `Processed` and
   `Archive\Thumbnails`;
+- sliced plates from Bambu Studio waiting to be imported in `Queue`;
 - local backups in `Backups`;
 - local log files in `Logs`.
 
 PrintBill does not upload this data. It has no user account, no sync service and
 no cloud storage. The database is not encrypted; anyone who can read your Windows
 profile can read the database file.
+
+## Reading slices from Bambu Studio
+
+From version 1.7.0, a background companion reads the temporary folder in which
+Bambu Studio keeps its sliced plates (`%TEMP%\bamboo_model`). It copies finished
+slices to the `Queue` folder and imports them. It does not change Bambu Studio or
+its files and has no network connection of its own. To run while PrintBill is
+closed, it registers itself as a startup app for your Windows account. You can
+switch off the connection and the startup entry in **Settings → Bambu Studio**.
 
 ## Network connection for updates
 
@@ -81,10 +91,9 @@ is deleted and no installer is started.
 When you choose **Install and close** (Dutch: **Installeren en afsluiten**),
 PrintBill flushes its local database, starts the downloaded installer and
 closes. Windows can ask for administrator rights because the installer writes to
-Program Files. The installer keeps your data in `%LOCALAPPDATA%\PrintBill`. It
-only clears a data folder that has no PrintBill installation marker, which is
-the normal behaviour for a development or test data folder. The uninstaller asks
-whether to keep or delete your data.
+Program Files. The installer keeps your data in `%LOCALAPPDATA%\PrintBill` and
+never removes user data. The uninstaller asks whether to keep or delete your
+data.
 
 ## No telemetry, tracking or analytics
 

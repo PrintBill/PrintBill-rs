@@ -1,5 +1,6 @@
 //! Import of 3MF files into the database.
 
+use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
@@ -62,7 +63,7 @@ fn archive_source(paths: &Paths, source: &Path, move_file: bool) -> PathBuf {
     }
 }
 
-fn save_thumbnail(paths: &Paths, hash: &str, name: &str, bytes: &[u8]) -> Option<PathBuf> {
+pub fn save_thumbnail(paths: &Paths, hash: &str, name: &str, bytes: &[u8]) -> Option<PathBuf> {
     if bytes.is_empty() {
         return None;
     }
@@ -74,7 +75,7 @@ fn save_thumbnail(paths: &Paths, hash: &str, name: &str, bytes: &[u8]) -> Option
     Some(file)
 }
 
-fn plate_metadata(data: &ThreeMfData) -> Vec<serde_json::Value> {
+pub fn plate_metadata(data: &ThreeMfData) -> Vec<serde_json::Value> {
     data.plates
         .iter()
         .enumerate()
@@ -218,6 +219,100 @@ fn prepare_usages(
     usages
 }
 
+/// Turn parsed slicer data into a print with costs, using the filament, printer
+/// and electricity profiles. Shared by the 3MF import and the Bambu companion,
+/// so both always calculate the same price.
+pub fn draft_print(
+    db: &Db,
+    settings: &AppSettings,
+    data: &ThreeMfData,
+    warnings: &mut Vec<String>,
+) -> (PrintJob, Vec<FilamentUsage>) {
+    let usages = prepare_usages(db, data, warnings);
+    let printer = db.printer_for_import(&data.printer_model, settings.default_printer_id);
+    let energy_profile = printer
+        .as_ref()
+        .and_then(|p| p.electricity_profile_id)
+        .and_then(|id| db.get_electricity_profile(id))
+        .or_else(|| db.default_electricity_profile());
+    let mut cost_settings = settings.cost_settings();
+    if let Some(profile) = energy_profile.as_ref() {
+        cost_settings.electricity_price_cents_per_kwh = profile.price_cents_per_kwh.max(0);
+    }
+    if let Some(printer) = printer.as_ref() {
+        if printer.max_power_watts > 0 {
+            cost_settings.printer_power_watts = printer.max_power_watts;
+        }
+        if printer.machine_rate_cents_per_hour > 0 {
+            cost_settings.machine_rate_cents_per_hour = printer.machine_rate_cents_per_hour;
+        }
+    }
+    let breakdown = calc::calculate(
+        &usages.iter().map(|u| (u.grams, u.price_per_kg_cents)).collect::<Vec<_>>(),
+        data.print_time_seconds,
+        &cost_settings,
+    );
+
+    let printer_model = if data.printer_model.trim().is_empty() {
+        printer
+            .as_ref()
+            .map(|p| if p.model.trim().is_empty() { p.name.clone() } else { p.model.clone() })
+            .unwrap_or_else(|| settings.default_printer_model.clone())
+    } else {
+        data.printer_model.trim().to_string()
+    };
+    if data.printer_model.trim().is_empty() && !settings.default_printer_model.trim().is_empty() {
+        warnings.push(format!(
+            "Printermodel niet gevonden; standaardmodel '{}' gebruikt.",
+            settings.default_printer_model
+        ));
+    }
+
+    let job = PrintJob {
+        name: data.name.trim().to_string(),
+        printer_model,
+        plate_count: data.plate_count.max(1),
+        quantity: 1,
+        print_time_seconds: data.print_time_seconds,
+        slicer_version: data.slicer_version.clone(),
+        material_cost_cents: breakdown.material_cents,
+        energy_cost_cents: breakdown.energy_cents,
+        machine_cost_cents: breakdown.machine_cents,
+        extra_cost_cents: breakdown.extra_cents,
+        extra_cost_description: settings.extra_cost_description.clone(),
+        total_cost_cents: breakdown.total_cents,
+        energy_kwh: (breakdown.energy_kwh * 1_000_000.0).round() / 1_000_000.0,
+        electricity_price_cents_per_kwh: cost_settings.electricity_price_cents_per_kwh,
+        printer_power_watts: cost_settings.printer_power_watts,
+        machine_rate_cents_per_hour: cost_settings.machine_rate_cents_per_hour,
+        printer_id: printer.as_ref().and_then(|p| p.id),
+        electricity_profile_id: energy_profile.as_ref().and_then(|p| p.id),
+        status: "new".to_string(),
+        ..Default::default()
+    };
+    (job, usages)
+}
+
+/// An exported file holds the same G-code as the slice that the Bambu Studio
+/// integration has already turned into a print.
+fn slices_already_imported(db: &Db, source: &Path) -> bool {
+    let Some(mut archive) = File::open(source).ok().and_then(|file| zip::ZipArchive::new(file).ok()) else {
+        return false;
+    };
+    let mut plates = 0;
+    for index in 0..archive.len() {
+        let Ok(entry) = archive.by_index(index) else { return false };
+        if !entry.name().ends_with(".gcode") {
+            continue;
+        }
+        if !crate::bambu::gcode_hash(entry).is_ok_and(|hash| db.has_slice_print(&hash)) {
+            return false;
+        }
+        plates += 1;
+    }
+    plates > 0
+}
+
 pub fn import_file(
     db: &Db,
     paths: &Paths,
@@ -248,6 +343,13 @@ pub fn import_file(
     // A file that was imported before may be printed again later. A second
     // import becomes a new print row; it is not a duplicate.
     let known = db.has_file_hash(&hash) || db.has_imported_hash(&hash);
+
+    if !manual && slices_already_imported(db, source) {
+        let _ = archive_source(paths, source, true);
+        let message = "Skipped: Bambu Studio already added this slice. Use Import to add it again.".to_string();
+        db.add_import_event("skipped", &name, &hash, &message, None);
+        return ImportOutcome { status: "skipped".to_string(), message, ..Default::default() };
+    }
 
     let data = match read_3mf(source) {
         Ok(data) => data,
@@ -280,30 +382,10 @@ pub fn import_file(
         );
     }
 
-    let usages = prepare_usages(db, &data, &mut warnings);
-    let printer = db.printer_for_import(&data.printer_model, settings.default_printer_id);
-    let energy_profile = printer
-        .as_ref()
-        .and_then(|p| p.electricity_profile_id)
-        .and_then(|id| db.get_electricity_profile(id))
-        .or_else(|| db.default_electricity_profile());
-    let mut cost_settings = settings.cost_settings();
-    if let Some(profile) = energy_profile.as_ref() {
-        cost_settings.electricity_price_cents_per_kwh = profile.price_cents_per_kwh.max(0);
+    let (mut job, usages) = draft_print(db, settings, &data, &mut warnings);
+    if job.name.is_empty() {
+        job.name = name.clone();
     }
-    if let Some(printer) = printer.as_ref() {
-        if printer.max_power_watts > 0 {
-            cost_settings.printer_power_watts = printer.max_power_watts;
-        }
-        if printer.machine_rate_cents_per_hour > 0 {
-            cost_settings.machine_rate_cents_per_hour = printer.machine_rate_cents_per_hour;
-        }
-    }
-    let breakdown = calc::calculate(
-        &usages.iter().map(|u| (u.grams, u.price_per_kg_cents)).collect::<Vec<_>>(),
-        data.print_time_seconds,
-        &cost_settings,
-    );
 
     let mut thumbnail_path = String::new();
     if let Some(bytes) = data.thumbnail_bytes.as_ref() {
@@ -315,55 +397,18 @@ pub fn import_file(
     }
 
     let archived = archive_source(paths, source, !manual);
-    let printer_model = if data.printer_model.trim().is_empty() {
-        printer
-            .as_ref()
-            .map(|p| if p.model.trim().is_empty() { p.name.clone() } else { p.model.clone() })
-            .unwrap_or_else(|| settings.default_printer_model.clone())
-    } else {
-        data.printer_model.trim().to_string()
-    };
-    if data.printer_model.trim().is_empty() && !settings.default_printer_model.trim().is_empty() {
-        warnings.push(format!(
-            "Printermodel niet gevonden; standaardmodel '{}' gebruikt.",
-            settings.default_printer_model
-        ));
-    }
-
-    let job = PrintJob {
-        name: if data.name.trim().is_empty() { name.clone() } else { data.name.trim().to_string() },
-        printer_model,
-        file_path: archived.display().to_string(),
-        file_hash: hash.clone(),
-        plate_count: data.plate_count.max(1),
-        quantity: 1,
-        print_time_seconds: data.print_time_seconds,
-        thumbnail_path,
-        source_type: if has_slice_data { "sliced".to_string() } else { "project".to_string() },
-        slicer_version: data.slicer_version.clone(),
-        material_cost_cents: breakdown.material_cents,
-        energy_cost_cents: breakdown.energy_cents,
-        machine_cost_cents: breakdown.machine_cents,
-        extra_cost_cents: breakdown.extra_cents,
-        extra_cost_description: settings.extra_cost_description.clone(),
-        total_cost_cents: breakdown.total_cents,
-        energy_kwh: (breakdown.energy_kwh * 1_000_000.0).round() / 1_000_000.0,
-        electricity_price_cents_per_kwh: cost_settings.electricity_price_cents_per_kwh,
-        printer_power_watts: cost_settings.printer_power_watts,
-        machine_rate_cents_per_hour: cost_settings.machine_rate_cents_per_hour,
-        printer_id: printer.as_ref().and_then(|p| p.id),
-        electricity_profile_id: energy_profile.as_ref().and_then(|p| p.id),
-        warnings: warnings.clone(),
-        metadata: serde_json::json!({
-            "bestandsnaam": name,
-            "printer_model": data.printer_model,
-            "plates": plate_metadata(&data),
-            "source_files": [archived.display().to_string()],
-            "source_hashes": [hash],
-        }),
-        status: "new".to_string(),
-        ..Default::default()
-    };
+    job.file_path = archived.display().to_string();
+    job.file_hash = hash.clone();
+    job.thumbnail_path = thumbnail_path;
+    job.source_type = if has_slice_data { "sliced".to_string() } else { "project".to_string() };
+    job.warnings = warnings.clone();
+    job.metadata = serde_json::json!({
+        "bestandsnaam": name,
+        "printer_model": data.printer_model,
+        "plates": plate_metadata(&data),
+        "source_files": [archived.display().to_string()],
+        "source_hashes": [hash],
+    });
 
     match db.insert_print(&job, &usages) {
         Ok(print_id) => {
@@ -527,6 +572,15 @@ pub fn add_plate(
     }
 }
 
+/// A file that is still being copied changes its timestamp. Leave it for the
+/// next round instead of logging a broken archive.
+fn settled(path: &Path) -> bool {
+    path.metadata()
+        .and_then(|meta| meta.modified())
+        .map(|time| time.elapsed().map(|age| age.as_secs() >= 2).unwrap_or(true))
+        .unwrap_or(false)
+}
+
 pub fn incoming_files(paths: &Paths) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = std::fs::read_dir(paths.incoming())
         .map(|entries| {
@@ -535,6 +589,7 @@ pub fn incoming_files(paths: &Paths) -> Vec<PathBuf> {
                 .map(|entry| entry.path())
                 .filter(|path| {
                     path.is_file()
+                        && settled(path)
                         && path
                             .file_name()
                             .map(|name| name.to_string_lossy().to_lowercase().ends_with(".3mf"))

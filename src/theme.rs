@@ -1,5 +1,6 @@
-//! PrintBill visual language: an ink navigation rail, warm paper surfaces,
-//! hairline borders, brand blue accents and a clear type hierarchy.
+//! PrintBill visual language: a tinted window with one white work sheet, hairline
+//! separators and the logo blue for actions. Colour carries meaning: filament
+//! colours show the material of a print, status colours show what needs doing.
 
 use egui::{
     epaint::Shadow, Align2, Color32, FontFamily, FontId, Frame, Margin, Response, RichText, Sense,
@@ -23,12 +24,6 @@ pub struct Palette {
     pub danger: Color32,
     pub info: Color32,
     pub violet: Color32,
-    /// Deep ink used by the navigation rail and feature panels.
-    pub ink: Color32,
-    pub sidebar: Color32,
-    pub sidebar_text: Color32,
-    pub sidebar_muted: Color32,
-    pub brand_cyan: Color32,
 }
 
 /// Brand blue from the PrintBill logo, deepened for readable buttons and text.
@@ -58,7 +53,7 @@ pub fn parse_hex(value: &str) -> Color32 {
     Color32::from_rgb(24, 119, 242)
 }
 
-fn mix(color: Color32, background: Color32, share: f32) -> Color32 {
+pub fn mix(color: Color32, background: Color32, share: f32) -> Color32 {
     let share = share.clamp(0.0, 1.0);
     Color32::from_rgb(
         (color.r() as f32 * share + background.r() as f32 * (1.0 - share)) as u8,
@@ -93,51 +88,41 @@ impl Palette {
     pub fn new(accent_hex: &str, dark: bool) -> Self {
         let accent = parse_hex(accent_hex);
         if dark {
-            let surface = Color32::from_rgb(15, 26, 39);
+            let surface = Color32::from_rgb(27, 31, 39);
             return Self {
                 dark,
-                bg: Color32::from_rgb(9, 16, 25),
+                bg: Color32::from_rgb(17, 20, 26),
                 surface,
-                surface_alt: Color32::from_rgb(20, 34, 50),
-                border: Color32::from_rgb(36, 55, 76),
-                text: Color32::from_rgb(238, 243, 248),
-                muted: Color32::from_rgb(144, 163, 183),
+                surface_alt: Color32::from_rgb(36, 41, 51),
+                border: Color32::from_rgb(52, 59, 72),
+                text: Color32::from_rgb(236, 239, 244),
+                muted: Color32::from_rgb(155, 164, 178),
                 accent,
-                accent_dark: mix(accent, Color32::WHITE, 0.42),
-                accent_soft: mix(accent, surface, 0.19),
-                success: Color32::from_rgb(74, 222, 160),
-                warning: Color32::from_rgb(251, 191, 36),
-                danger: Color32::from_rgb(248, 113, 113),
-                info: Color32::from_rgb(96, 165, 250),
-                violet: Color32::from_rgb(155, 150, 255),
-                ink: Color32::from_rgb(7, 13, 21),
-                sidebar: Color32::from_rgb(7, 13, 21),
-                sidebar_text: Color32::from_rgb(238, 243, 248),
-                sidebar_muted: Color32::from_rgb(132, 152, 172),
-                brand_cyan: Color32::from_rgb(34, 211, 238),
+                accent_dark: mix(accent, Color32::WHITE, 0.55),
+                accent_soft: mix(accent, surface, 0.22),
+                success: Color32::from_rgb(84, 206, 145),
+                warning: Color32::from_rgb(245, 180, 75),
+                danger: Color32::from_rgb(247, 118, 118),
+                info: Color32::from_rgb(104, 170, 255),
+                violet: Color32::from_rgb(176, 156, 255),
             };
         }
         Self {
             dark,
-            bg: Color32::from_rgb(243, 241, 235),
-            surface: Color32::from_rgb(255, 254, 251),
-            surface_alt: Color32::from_rgb(247, 245, 239),
-            border: Color32::from_rgb(220, 216, 206),
-            text: Color32::from_rgb(15, 28, 42),
-            muted: Color32::from_rgb(99, 113, 128),
+            bg: Color32::from_rgb(233, 238, 245),
+            surface: Color32::WHITE,
+            surface_alt: Color32::from_rgb(244, 246, 250),
+            border: Color32::from_rgb(218, 224, 233),
+            text: Color32::from_rgb(23, 29, 40),
+            muted: Color32::from_rgb(91, 101, 118),
             accent,
-            accent_dark: mix(accent, Color32::from_rgb(8, 18, 32), 0.78),
-            accent_soft: mix(accent, Color32::from_rgb(255, 254, 251), 0.10),
-            success: Color32::from_rgb(21, 128, 77),
-            warning: Color32::from_rgb(180, 83, 9),
-            danger: Color32::from_rgb(190, 48, 48),
-            info: Color32::from_rgb(29, 99, 216),
-            violet: Color32::from_rgb(84, 87, 214),
-            ink: Color32::from_rgb(13, 27, 42),
-            sidebar: Color32::from_rgb(11, 25, 39),
-            sidebar_text: Color32::from_rgb(240, 245, 249),
-            sidebar_muted: Color32::from_rgb(139, 159, 177),
-            brand_cyan: Color32::from_rgb(20, 184, 196),
+            accent_dark: mix(accent, Color32::from_rgb(8, 18, 32), 0.80),
+            accent_soft: mix(accent, Color32::WHITE, 0.10),
+            success: Color32::from_rgb(18, 122, 72),
+            warning: Color32::from_rgb(168, 84, 0),
+            danger: Color32::from_rgb(196, 43, 43),
+            info: Color32::from_rgb(20, 98, 214),
+            violet: Color32::from_rgb(109, 74, 204),
         }
     }
 
@@ -159,15 +144,8 @@ impl Palette {
         }
     }
 
-    /// Ink-coloured text. In the light theme this is the original deep ink.
-    /// In the dark theme it uses the readable primary text colour instead of
-    /// the dark ink that is meant for filled panels.
-    pub fn ink_text(&self) -> Color32 {
-        if self.dark {
-            self.text
-        } else {
-            self.ink
-        }
+    pub fn hover(&self) -> Color32 {
+        mix(self.text, self.surface, 0.05)
     }
 }
 
@@ -184,17 +162,17 @@ pub fn apply_style(ctx: &egui::Context, palette: &Palette) {
     };
     visuals.panel_fill = palette.bg;
     visuals.window_fill = palette.surface;
-    visuals.extreme_bg_color = palette.surface_alt;
+    visuals.extreme_bg_color = if palette.dark { palette.surface_alt } else { palette.surface };
     visuals.faint_bg_color = palette.surface_alt;
     visuals.override_text_color = Some(palette.text);
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, palette.border);
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, palette.text);
-    visuals.widgets.inactive.bg_fill = palette.surface_alt;
-    visuals.widgets.inactive.weak_bg_fill = palette.surface_alt;
+    visuals.widgets.inactive.bg_fill = palette.surface;
+    visuals.widgets.inactive.weak_bg_fill = palette.surface;
     visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, palette.border);
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, palette.text);
-    visuals.widgets.hovered.bg_fill = palette.accent_soft;
-    visuals.widgets.hovered.weak_bg_fill = palette.accent_soft;
+    visuals.widgets.hovered.bg_fill = palette.hover();
+    visuals.widgets.hovered.weak_bg_fill = palette.hover();
     visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, alpha(palette.accent, 140));
     visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, palette.text);
     visuals.widgets.active.bg_fill = palette.accent_soft;
@@ -210,7 +188,7 @@ pub fn apply_style(ctx: &egui::Context, palette: &Palette) {
     visuals.widgets.open.rounding = input_rounding;
     visuals.selection.bg_fill = alpha(palette.accent, 64);
     visuals.selection.stroke = Stroke::new(1.0, palette.accent);
-    visuals.window_rounding = 14.0.into();
+    visuals.window_rounding = 12.0.into();
     visuals.menu_rounding = 8.0.into();
     visuals.window_shadow = Shadow {
         offset: Vec2::new(0.0, 14.0),
@@ -227,7 +205,10 @@ pub fn apply_style(ctx: &egui::Context, palette: &Palette) {
     style.visuals = visuals;
     style.spacing.item_spacing = Vec2::new(10.0, 8.0);
     style.spacing.button_padding = Vec2::new(14.0, 7.0);
-    style.spacing.interact_size = Vec2::new(40.0, 32.0);
+    style.spacing.interact_size = Vec2::new(40.0, 34.0);
+    style.spacing.icon_width = 18.0;
+    style.spacing.icon_width_inner = 10.0;
+    style.spacing.combo_height = 320.0;
     style.spacing.scroll.bar_width = 10.0;
     style.spacing.scroll.floating = true;
     style.text_styles.insert(
@@ -245,43 +226,32 @@ pub fn apply_style(ctx: &egui::Context, palette: &Palette) {
     ctx.set_style(style);
 }
 
-/// Main content panel. Used sparingly for grouped information.
+/// Bordered group on the work sheet, for content that belongs together.
 pub fn card(palette: &Palette) -> Frame {
-    Frame::none()
-        .fill(palette.surface)
-        .rounding(12.0)
-        .stroke(Stroke::new(1.0, palette.border))
-        .inner_margin(Margin::same(20.0))
-        .shadow(Shadow {
-            offset: Vec2::new(0.0, 1.0),
-            blur: 2.0,
-            spread: 0.0,
-            color: Color32::from_rgba_unmultiplied(15, 28, 42, 12),
-        })
-}
-
-pub fn plain_card(palette: &Palette) -> Frame {
     Frame::none()
         .fill(palette.surface)
         .rounding(10.0)
         .stroke(Stroke::new(1.0, palette.border))
-        .inner_margin(Margin::same(16.0))
+        .inner_margin(Margin::same(CARD_MARGIN))
 }
 
+pub fn plain_card(palette: &Palette) -> Frame {
+    card(palette).inner_margin(Margin::same(16.0))
+}
+
+/// Quiet panel for secondary information.
 pub fn inset(palette: &Palette) -> Frame {
     Frame::none()
         .fill(palette.surface_alt)
         .rounding(8.0)
-        .stroke(Stroke::new(1.0, alpha(palette.border, 170)))
-        .inner_margin(Margin::symmetric(12.0, 10.0))
+        .inner_margin(Margin::symmetric(14.0, 12.0))
 }
 
 pub fn banner(palette: &Palette, color: Color32) -> Frame {
     Frame::none()
         .fill(palette.soft(color))
         .rounding(8.0)
-        .stroke(Stroke::new(1.0, alpha(color, 48)))
-        .inner_margin(Margin::symmetric(12.0, 10.0))
+        .inner_margin(Margin::symmetric(14.0, 11.0))
 }
 
 pub fn heading(ui: &mut Ui, text: &str, size: f32, color: Color32) -> Response {
@@ -293,162 +263,112 @@ pub fn body(ui: &mut Ui, text: &str, size: f32, color: Color32) -> Response {
 }
 
 pub fn small_label(ui: &mut Ui, text: &str, palette: &Palette) {
-    ui.label(
-        RichText::new(text.to_uppercase())
-            .size(10.0)
-            .family(bold())
-            .color(palette.muted),
-    );
+    ui.label(RichText::new(text).size(11.5).color(palette.muted));
+}
+
+struct ButtonLook {
+    fill: Color32,
+    hover: Color32,
+    border: Color32,
+    text: Color32,
+}
+
+/// Every button in the app: one shape, with visible hover, press, keyboard
+/// focus and disabled states.
+fn button(ui: &mut Ui, palette: &Palette, label: &str, look: ButtonLook, small: bool) -> Response {
+    let (height, size, pad) = if small { (30.0, 12.0, 11.0) } else { (36.0, 13.0, 16.0) };
+    let galley = ui.painter().layout_no_wrap(label.to_string(), FontId::new(size, bold()), look.text);
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new((galley.size().x + pad * 2.0).ceil(), height), Sense::click());
+    let enabled = ui.is_enabled();
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
+    if ui.is_rect_visible(rect) {
+        let fill = if response.is_pointer_button_down_on() {
+            mix(palette.text, look.hover, 0.10)
+        } else if response.hovered() {
+            look.hover
+        } else {
+            look.fill
+        };
+        ui.painter().rect(rect, 7.0, fill, Stroke::new(1.0, look.border));
+        if response.has_focus() {
+            ui.painter().rect_stroke(rect.expand(2.5), 9.0, Stroke::new(2.0, alpha(palette.accent, 150)));
+        }
+        let position = rect.center() - galley.size() / 2.0;
+        ui.painter().galley(position, galley, look.text);
+    }
+    if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response }
+}
+
+fn primary_look(palette: &Palette, color: Color32) -> ButtonLook {
+    ButtonLook { fill: color, hover: mix(color, palette.text, 0.88), border: Color32::TRANSPARENT, text: on_accent(color) }
+}
+
+fn secondary_look(palette: &Palette) -> ButtonLook {
+    ButtonLook { fill: palette.surface, hover: palette.hover(), border: palette.border, text: palette.text }
+}
+
+fn danger_look(palette: &Palette) -> ButtonLook {
+    ButtonLook {
+        fill: palette.surface,
+        hover: palette.soft(palette.danger),
+        border: palette.border,
+        text: palette.danger,
+    }
 }
 
 pub fn primary(ui: &mut Ui, palette: &Palette, text: &str) -> Response {
-    let color = on_accent(palette.accent);
-    ui.add(
-        egui::Button::new(
-            RichText::new(text)
-                .size(13.0)
-                .family(bold())
-                .color(color),
-        )
-        .fill(palette.accent)
-        .rounding(7.0)
-        .stroke(Stroke::NONE)
-        .min_size(Vec2::new(0.0, 36.0)),
-    )
+    button(ui, palette, text, primary_look(palette, palette.accent), false)
 }
 
 pub fn primary_small(ui: &mut Ui, palette: &Palette, text: &str) -> Response {
-    let color = on_accent(palette.accent);
-    ui.add(
-        egui::Button::new(
-            RichText::new(text)
-                .size(12.0)
-                .family(bold())
-                .color(color),
-        )
-        .fill(palette.accent)
-        .rounding(6.0)
-        .stroke(Stroke::NONE)
-        .min_size(Vec2::new(0.0, 30.0)),
-    )
+    button(ui, palette, text, primary_look(palette, palette.accent), true)
 }
 
 pub fn secondary(ui: &mut Ui, palette: &Palette, text: &str) -> Response {
-    ui.add(
-        egui::Button::new(
-            RichText::new(text)
-                .size(13.0)
-                .family(bold())
-                .color(palette.text),
-        )
-        .fill(palette.surface)
-        .rounding(7.0)
-        .stroke(Stroke::new(1.0, palette.border))
-        .min_size(Vec2::new(0.0, 36.0)),
-    )
+    button(ui, palette, text, secondary_look(palette), false)
 }
 
 pub fn secondary_small(ui: &mut Ui, palette: &Palette, text: &str) -> Response {
-    ui.add(
-        egui::Button::new(
-            RichText::new(text)
-                .size(12.0)
-                .family(bold())
-                .color(palette.text),
-        )
-        .fill(palette.surface)
-        .rounding(6.0)
-        .stroke(Stroke::new(1.0, palette.border))
-        .min_size(Vec2::new(0.0, 30.0)),
-    )
+    button(ui, palette, text, secondary_look(palette), true)
 }
 
+/// Text button for the least important action in a group.
 pub fn ghost(ui: &mut Ui, palette: &Palette, text: &str) -> Response {
-    ui.add(
-        egui::Button::new(
-            RichText::new(text)
-                .size(12.5)
-                .family(bold())
-                .color(palette.muted),
-        )
-        .fill(Color32::TRANSPARENT)
-        .rounding(6.0)
-        .stroke(Stroke::NONE)
-        .min_size(Vec2::new(0.0, 30.0)),
-    )
+    let look = ButtonLook {
+        fill: Color32::TRANSPARENT,
+        hover: palette.hover(),
+        border: Color32::TRANSPARENT,
+        text: palette.accent_dark,
+    };
+    button(ui, palette, text, look, true)
 }
 
 pub fn danger(ui: &mut Ui, palette: &Palette, text: &str) -> Response {
-    ui.add(
-        egui::Button::new(
-            RichText::new(text)
-                .size(12.5)
-                .family(bold())
-                .color(palette.danger),
-        )
-        .fill(palette.soft(palette.danger))
-        .rounding(7.0)
-        .stroke(Stroke::new(1.0, alpha(palette.danger, 60)))
-        .min_size(Vec2::new(0.0, 34.0)),
-    )
+    button(ui, palette, text, danger_look(palette), false)
 }
 
 pub fn danger_small(ui: &mut Ui, palette: &Palette, text: &str) -> Response {
-    ui.add(
-        egui::Button::new(
-            RichText::new(text)
-                .size(12.0)
-                .family(bold())
-                .color(palette.danger),
-        )
-        .fill(palette.soft(palette.danger))
-        .rounding(6.0)
-        .stroke(Stroke::new(1.0, alpha(palette.danger, 60)))
-        .min_size(Vec2::new(0.0, 30.0)),
-    )
+    button(ui, palette, text, danger_look(palette), true)
 }
 
 pub fn danger_solid(ui: &mut Ui, palette: &Palette, text: &str) -> Response {
-    ui.add(
-        egui::Button::new(
-            RichText::new(text)
-                .size(13.0)
-                .family(bold())
-                .color(Color32::WHITE),
-        )
-        .fill(palette.danger)
-        .rounding(7.0)
-        .stroke(Stroke::NONE)
-        .min_size(Vec2::new(0.0, 36.0)),
-    )
+    button(ui, palette, text, primary_look(palette, palette.danger), false)
 }
 
+/// Filter choice. The active one is tinted, so it never looks like an action.
 pub fn chip(ui: &mut Ui, palette: &Palette, text: &str, active: bool) -> Response {
-    let (fill, stroke, color) = if active {
-        (
-            palette.accent,
-            Stroke::new(1.0, palette.accent),
-            on_accent(palette.accent),
-        )
+    let look = if active {
+        ButtonLook {
+            fill: palette.accent_soft,
+            hover: palette.accent_soft,
+            border: alpha(palette.accent, 90),
+            text: palette.accent_dark,
+        }
     } else {
-        (
-            palette.surface,
-            Stroke::new(1.0, palette.border),
-            palette.muted,
-        )
+        ButtonLook { text: palette.muted, ..secondary_look(palette) }
     };
-    ui.add(
-        egui::Button::new(
-            RichText::new(text)
-                .size(12.0)
-                .family(if active { bold() } else { FontFamily::Proportional })
-                .color(color),
-        )
-        .fill(fill)
-        .rounding(7.0)
-        .stroke(stroke)
-        .min_size(Vec2::new(0.0, 30.0)),
-    )
+    button(ui, palette, text, look, true)
 }
 
 /// Small pill with a coloured dot and label. Used for print, statement and
@@ -507,22 +427,54 @@ pub fn color_swatch_sized(
 }
 
 pub fn status_badge(ui: &mut Ui, palette: &Palette, color: Color32, label: &str) {
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label.to_string(), FontId::new(10.5, bold()), color);
-    let width = galley.size().x + 26.0;
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 22.0), Sense::hover());
+    let galley = ui.painter().layout_no_wrap(label.to_string(), FontId::new(11.5, bold()), color);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(galley.size().x + 18.0, 24.0), Sense::hover());
     ui.painter().rect_filled(rect, 6.0, palette.soft(color));
-    ui.painter()
-        .circle_filled(egui::pos2(rect.left() + 10.0, rect.center().y), 2.5, color);
-    ui.painter().galley(
-        egui::pos2(
-            rect.left() + 17.0,
-            rect.center().y - galley.size().y / 2.0,
-        ),
-        galley,
-        color,
-    );
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, color);
+}
+
+/// The filaments of a print as one strip, as wide as their share of the weight.
+/// It is the quickest way to recognise a print in a list.
+pub fn layer_bar(ui: &mut Ui, palette: &Palette, parts: &[(String, f64)], width: f32, height: f32) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+    let total: f64 = parts.iter().map(|part| part.1.max(0.0)).sum();
+    if total <= 0.0 {
+        ui.painter().rect_filled(rect, 2.0, palette.border);
+        return;
+    }
+    let mut left = rect.left();
+    for (index, (hex, grams)) in parts.iter().enumerate() {
+        let right = if index + 1 == parts.len() { rect.right() } else { left + rect.width() * (*grams / total) as f32 };
+        let part = egui::Rect::from_min_max(egui::pos2(left, rect.top()), egui::pos2(right, rect.bottom()));
+        ui.painter().rect_filled(part, 2.0, swatch_fill(hex));
+        left = right;
+    }
+    ui.painter().rect_stroke(rect, 2.0, Stroke::new(1.0, alpha(palette.text, 45)));
+}
+
+/// A spool seen from the side: the ring of filament shrinks as it is used.
+/// `share` is `None` when the remaining weight is not tracked.
+pub fn spool(ui: &mut Ui, palette: &Palette, hex: &str, share: Option<f32>, size: f32) -> Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+    let painter = ui.painter();
+    let (center, outer, hub) = (rect.center(), size / 2.0, size * 0.17);
+    let flange = mix(palette.text, palette.surface, if palette.dark { 0.24 } else { 0.13 });
+    painter.circle_filled(center, outer, flange);
+    let full = outer - size * 0.05;
+    let wound = hub + size * 0.04 + (full - hub - size * 0.04) * share.unwrap_or(1.0).clamp(0.0, 1.0).sqrt();
+    let fill = swatch_fill(hex);
+    if share.map_or(true, |share| share > 0.0) {
+        painter.circle(center, wound, fill, Stroke::new(1.0, alpha(palette.text, 60)));
+        let light = 0.2126 * fill.r() as f32 + 0.7152 * fill.g() as f32 + 0.0722 * fill.b() as f32;
+        let winding = if light > 110.0 { Color32::from_black_alpha(30) } else { Color32::from_white_alpha(34) };
+        let mut radius = hub + size * 0.09;
+        while radius < wound - 1.0 {
+            painter.circle_stroke(center, radius, Stroke::new(1.0, winding));
+            radius += size * 0.07;
+        }
+    }
+    painter.circle(center, hub, palette.surface, Stroke::new(size * 0.05, flange));
+    response
 }
 
 pub fn dot(ui: &mut Ui, color: Color32, radius: f32) {
@@ -551,7 +503,7 @@ pub fn text_field(ui: &mut Ui, label: &str, value: &mut String, palette: &Palett
     small_label(ui, label, palette);
     ui.add(
         egui::TextEdit::singleline(value)
-            .hint_text(hint)
+            .hint_text(RichText::new(hint).color(palette.muted))
             .desired_width(f32::INFINITY)
             .margin(Vec2::new(11.0, 8.0)),
     );
@@ -604,10 +556,10 @@ pub fn search_field(
 ) -> bool {
     let mut changed = false;
     egui::Frame::none()
-        .fill(palette.surface_alt)
-        .rounding(8.0)
+        .fill(if palette.dark { palette.surface_alt } else { palette.surface })
+        .rounding(7.0)
         .stroke(Stroke::new(1.0, palette.border))
-        .inner_margin(Margin::symmetric(10.0, 4.0))
+        .inner_margin(Margin::symmetric(10.0, 2.0))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
@@ -645,16 +597,6 @@ pub fn kv(ui: &mut Ui, palette: &Palette, key: &str, value: &str) {
 pub fn divider(ui: &mut Ui, palette: &Palette) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
     ui.painter().rect_filled(rect, 0.0, palette.border);
-}
-
-pub fn progress_bar(ui: &mut Ui, palette: &Palette, share: f32, color: Color32, height: f32) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
-    ui.painter().rect_filled(rect, 999.0, palette.surface_alt);
-    let filled = egui::Rect::from_min_size(
-        rect.min,
-        Vec2::new((rect.width() * share.clamp(0.0, 1.0)).max(4.0), rect.height()),
-    );
-    ui.painter().rect_filled(filled, 999.0, color);
 }
 
 /// Consistent line icons drawn with shapes.
@@ -1011,89 +953,50 @@ pub fn nav_item(
     active: bool,
     badge: Option<i64>,
 ) -> Response {
-    let width = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 38.0), Sense::click());
-    let hovered = response.hovered();
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 38.0), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, active, label));
     if active {
-        ui.painter()
-            .rect_filled(rect, 8.0, alpha(palette.accent, 54));
-        let bar = egui::Rect::from_min_size(
-            egui::pos2(rect.left(), rect.top() + 9.0),
-            Vec2::new(3.0, rect.height() - 18.0),
-        );
-        ui.painter().rect_filled(bar, 2.0, palette.brand_cyan);
-    } else if hovered {
-        ui.painter()
-            .rect_filled(rect, 8.0, alpha(Color32::WHITE, 16));
+        ui.painter().rect_filled(rect, 8.0, palette.surface);
+    } else if response.hovered() {
+        ui.painter().rect_filled(rect, 8.0, alpha(palette.surface, if palette.dark { 150 } else { 120 }));
     }
-    let icon_color = if active {
-        palette.brand_cyan
-    } else if hovered {
-        palette.sidebar_text
-    } else {
-        palette.sidebar_muted
-    };
-    let text_color = if active {
-        palette.sidebar_text
-    } else if hovered {
-        palette.sidebar_text
-    } else {
-        Color32::from_rgb(207, 219, 230)
-    };
-    let icon_center = egui::pos2(rect.left() + 24.0, rect.center().y);
-    draw_icon(ui.painter(), icon_center, icon, icon_color);
-    let font_id = FontId::new(13.2, if active { bold() } else { FontFamily::Proportional });
-    let has_badge = badge.filter(|value| *value > 0).is_some();
-    let max_text_w = (rect.width() - 44.0 - if has_badge { 42.0 } else { 8.0 }).max(24.0);
-    let mut shown = label.to_string();
-    let measure = |text: &str| -> f32 {
-        ui.fonts(|fonts| {
-            fonts
-                .layout_no_wrap(text.to_string(), font_id.clone(), text_color)
-                .size()
-                .x
-        })
-    };
-    if measure(&shown) > max_text_w {
-        while shown.chars().count() > 1 && measure(&format!("{shown}\u{2026}")) > max_text_w {
-            shown.pop();
-        }
-        shown = format!("{}\u{2026}", shown.trim_end());
+    if response.has_focus() {
+        ui.painter().rect_stroke(rect, 8.0, Stroke::new(2.0, alpha(palette.accent, 150)));
     }
-    ui.painter().text(
-        egui::pos2(rect.left() + 44.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        &shown,
-        font_id,
+    let text_color = if active || response.hovered() { palette.text } else { mix(palette.text, palette.bg, 0.78) };
+    draw_icon(
+        ui.painter(),
+        egui::pos2(rect.left() + 21.0, rect.center().y),
+        icon,
+        if active { palette.accent } else { mix(palette.text, palette.bg, 0.62) },
+    );
+    let count = badge.filter(|value| *value > 0).map(|value| {
+        ui.painter().text(
+            egui::pos2(rect.right() - 12.0, rect.center().y),
+            Align2::RIGHT_CENTER,
+            value,
+            FontId::new(12.0, bold()),
+            if active { palette.accent } else { palette.muted },
+        )
+    });
+    let font = FontId::new(13.2, if active { bold() } else { FontFamily::Proportional });
+    let mut job = egui::text::LayoutJob::simple_singleline(label.to_string(), font, text_color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(
+        count.map_or(rect.right() - 10.0, |count| count.left() - 8.0) - rect.left() - 41.0,
+    );
+    let galley = ui.fonts(|fonts| fonts.layout_job(job));
+    ui.painter().galley(
+        egui::pos2(rect.left() + 41.0, rect.center().y - galley.size().y / 2.0),
+        galley,
         text_color,
     );
-    if let Some(value) = badge.filter(|value| *value > 0) {
-        let text = if value > 99 { "99+".to_string() } else { value.to_string() };
-        let badge_rect = egui::Rect::from_min_size(
-            egui::pos2(rect.right() - 40.0, rect.center().y - 10.0),
-            Vec2::new(28.0, 20.0),
-        );
-        let (fill, text_color) = if active {
-            (palette.accent, on_accent(palette.accent))
-        } else {
-            (alpha(Color32::WHITE, 26), palette.sidebar_text)
-        };
-        ui.painter().rect_filled(badge_rect, 6.0, fill);
-        ui.painter().text(
-            badge_rect.center(),
-            Align2::CENTER_CENTER,
-            text,
-            FontId::new(10.5, bold()),
-            text_color,
-        );
-    }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 pub fn modal_frame(palette: &Palette) -> Frame {
     Frame::popup(&egui::Style::default())
         .fill(palette.surface)
-        .rounding(14.0)
+        .rounding(12.0)
         .stroke(Stroke::new(1.0, palette.border))
         .inner_margin(Margin::same(24.0))
         .shadow(Shadow {

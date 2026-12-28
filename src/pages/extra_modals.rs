@@ -122,13 +122,13 @@ impl App {
                 ui.add_space(8.0);
                 ui.label(
                     RichText::new(format!(
-                        "{}: {} - {}: {} g",
+                        "{}: {} - {}: {}/kg",
                         self.t("Huidige voorraad", "Current stock"),
                         format!("{} g", format::number(profile.remaining_g.unwrap_or(profile.roll_weight_g), 0)),
                         self.t("Gemiddelde prijs", "Average price"),
                         format::money(self.db.average_purchase_price_per_kg_cents(profile.id.unwrap_or(0)).unwrap_or(profile.price_per_kg_cents()))
                     ))
-                    .size(11.0)
+                    .size(12.0)
                     .color(pal.muted),
                 );
             }
@@ -329,7 +329,9 @@ impl App {
             theme::text_field(ui, self.t("Omschrijving", "Description"), &mut cost.description, &pal, "");
             ui.add_space(6.0);
             ui.horizontal_top(|ui| {
+                let half = (ui.available_width() - 24.0) / 2.0;
                 ui.vertical(|ui| {
+                    ui.set_max_width(half);
                     theme::small_label(ui, self.t("Koppelen aan print (optioneel)", "Link to print (optional)"), &pal);
                     let mut selected = cost.print_id.unwrap_or(0);
                     let mut options = vec![(0, self.t("Geen print", "No print").to_string())];
@@ -339,6 +341,7 @@ impl App {
                 });
                 ui.add_space(8.0);
                 ui.vertical(|ui| {
+                    ui.set_max_width(half);
                     theme::small_label(ui, self.t("Koppelen aan project (optioneel)", "Link to project (optional)"), &pal);
                     let mut selected = cost.project_id.unwrap_or(0);
                     let mut options = vec![(0, self.t("Geen project", "No project").to_string())];
@@ -353,7 +356,7 @@ impl App {
                     "Gekoppelde kostenposten worden bij de print opgeteld als eigen kosten en blijven zichtbaar in rapporten.",
                     "Linked cost items are added to the print as custom costs and stay visible in reports.",
                 ))
-                .size(10.5)
+                .size(11.5)
                 .color(pal.muted),
             );
             widgets::error_banner(ui, &pal, &self.editor_error);
@@ -485,7 +488,7 @@ impl App {
                             .unwrap_or_else(|| self.t("Geen klant", "No client").to_string())
                     };
                     egui::ComboBox::from_id_salt("quote_client")
-                        .selected_text(RichText::new(current_client).size(12.0).color(pal.ink_text()))
+                        .selected_text(RichText::new(current_client).size(12.0).color(pal.text))
                         .width((client_w - 4.0).max(110.0))
                         .show_ui(ui, |ui| {
                             ui.selectable_value(&mut selected, 0i64, self.t("Geen klant", "No client"));
@@ -582,7 +585,7 @@ impl App {
                             ui.add_sized(
                                 [desc_w, 32.0],
                                 egui::TextEdit::singleline(&mut item.description)
-                                    .hint_text(self.t("Omschrijving", "Description"))
+                                    .hint_text(egui::RichText::new(self.t("Omschrijving", "Description")).color(pal.muted))
                                     .margin(Vec2::new(9.0, 7.0)),
                             );
                             ui.add_sized([qty_w, 32.0], egui::DragValue::new(&mut item.quantity).speed(1.0).range(1..=100000));
@@ -591,7 +594,7 @@ impl App {
                                 ui.spacing_mut().interact_size.y = 32.0;
                                 ui.spacing_mut().button_padding = Vec2::new(8.0, 6.0);
                                 egui::ComboBox::from_id_salt(("quote_unit", index))
-                                    .selected_text(RichText::new(format::unit_label(&unit_code, self.lang)).size(12.0).color(pal.ink_text()))
+                                    .selected_text(RichText::new(format::unit_label(&unit_code, self.lang)).size(12.0).color(pal.text))
                                     .width(unit_w - 8.0)
                                     .show_ui(ui, |ui| {
                                         for code in format::UNITS {
@@ -627,7 +630,7 @@ impl App {
                 }
             }
             if quote.items.is_empty() {
-                ui.label(RichText::new(self.t("Voeg minstens een regel toe.", "Add at least one line.")).size(11.0).color(pal.muted));
+                ui.label(RichText::new(self.t("Voeg minstens een regel toe.", "Add at least one line.")).size(12.0).color(pal.muted));
             }
             ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
@@ -658,7 +661,7 @@ impl App {
                     self.t("Btw", "VAT"), format::money(vat),
                     self.t("Incl. btw", "Incl. VAT"), format::money(incl)
                 ))
-                .size(11.8)
+                .size(12.0)
                 .family(theme::bold())
                 .color(pal.text),
             );
@@ -734,7 +737,7 @@ impl App {
                             .unwrap_or_else(|| self.t("Geen klant", "No client").to_string())
                     };
                     egui::ComboBox::from_id_salt("order_client")
-                        .selected_text(RichText::new(current_client).size(12.0).color(pal.ink_text()))
+                        .selected_text(RichText::new(current_client).size(12.0).color(pal.text))
                         .width((client_w - 4.0).max(110.0))
                         .show_ui(ui, |ui| {
                             ui.selectable_value(&mut selected, 0i64, self.t("Geen klant", "No client"));
@@ -831,7 +834,7 @@ impl App {
                             ui.add_sized(
                                 [desc_w, 32.0],
                                 egui::TextEdit::singleline(&mut item.description)
-                                    .hint_text(self.t("Omschrijving", "Description"))
+                                    .hint_text(egui::RichText::new(self.t("Omschrijving", "Description")).color(pal.muted))
                                     .margin(Vec2::new(9.0, 7.0)),
                             );
                             ui.add_sized([qty_w, 32.0], egui::DragValue::new(&mut item.quantity).speed(1.0).range(1..=100000));
@@ -840,7 +843,7 @@ impl App {
                                 ui.spacing_mut().interact_size.y = 32.0;
                                 ui.spacing_mut().button_padding = Vec2::new(8.0, 6.0);
                                 egui::ComboBox::from_id_salt(("order_unit", index))
-                                    .selected_text(RichText::new(format::unit_label(&unit_code, self.lang)).size(12.0).color(pal.ink_text()))
+                                    .selected_text(RichText::new(format::unit_label(&unit_code, self.lang)).size(12.0).color(pal.text))
                                     .width(unit_w - 8.0)
                                     .show_ui(ui, |ui| {
                                         for code in format::UNITS {
@@ -904,7 +907,7 @@ impl App {
                     self.t("Incl. btw", "Incl. VAT"), format::money(incl),
                     self.t("Kosten", "Costs"), format::money(order.cost_cents)
                 ))
-                .size(11.8)
+                .size(12.0)
                 .family(theme::bold())
                 .color(pal.text),
             );
@@ -1027,7 +1030,8 @@ impl App {
                     ui.add(
                         egui::TextEdit::singleline(&mut invoice.due_date)
                             .desired_width(118.0)
-                            .hint_text("YYYY-MM-DD"),
+                            .margin(egui::vec2(9.0, 7.0))
+                            .hint_text(egui::RichText::new("YYYY-MM-DD").color(pal.muted)),
                     );
                 });
                 ui.add_space(10.0);
@@ -1039,7 +1043,8 @@ impl App {
                             paid_enabled,
                             egui::TextEdit::singleline(&mut invoice.paid_date)
                                 .desired_width(118.0)
-                                .hint_text("YYYY-MM-DD"),
+                                .margin(egui::vec2(9.0, 7.0))
+                                .hint_text(egui::RichText::new("YYYY-MM-DD").color(pal.muted)),
                         )
                         .changed()
                         && invoice.paid_date.trim().is_empty()
@@ -1055,7 +1060,7 @@ impl App {
                     "De betaalstatus staat los van het document. De PDF en de printkosten blijven ongewijzigd.",
                     "Payment status is separate from the document. The PDF and print costs stay unchanged.",
                 ))
-                .size(10.5)
+                .size(11.5)
                 .color(pal.muted),
             );
             widgets::error_banner(ui, &pal, &self.editor_error);

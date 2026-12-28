@@ -134,6 +134,11 @@ impl Paths {
         self.base.join("Logs")
     }
 
+    /// Captured Bambu Studio slices that still have to be imported.
+    pub fn queue(&self) -> PathBuf {
+        self.base.join("Queue")
+    }
+
     pub fn backups(&self) -> PathBuf {
         self.base.join("Backups")
     }
@@ -152,6 +157,7 @@ impl Paths {
             self.database_dir(),
             self.logs(),
             self.backups(),
+            self.queue(),
         ]
     }
 

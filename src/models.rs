@@ -165,6 +165,8 @@ pub struct PrintJob {
     pub filaments: Vec<FilamentUsage>,
     pub project_name: String,
     pub materials_summary: String,
+    /// Filament colour and weight of every filament row, for lists.
+    pub colors: Vec<(String, f64)>,
     pub total_grams: f64,
     pub invoice_number: String,
 }
@@ -764,6 +766,22 @@ pub struct PrinterUsage {
     pub energy_cents: i64,
     pub material_cents: i64,
     pub total_cents: i64,
+}
+
+/// One slice reported by the Bambu Studio companion.
+/// Statuses: importing, imported, updated, review, failed, ignored.
+#[derive(Clone, Debug, Default)]
+pub struct SliceJob {
+    pub id: i64,
+    pub created_at: String,
+    pub session: String,
+    pub slot: String,
+    pub hash: String,
+    pub title: String,
+    pub status: String,
+    pub message: String,
+    pub print_id: Option<i64>,
+    pub payload: serde_json::Value,
 }
 
 #[derive(Clone, Debug, Default)]

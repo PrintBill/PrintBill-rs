@@ -257,6 +257,11 @@ impl Db {
         if version > crate::db_more::SCHEMA_VERSION {
             return Err("De database is gemaakt met een nieuwere versie van PrintBill.".to_string());
         }
+        // The app and the companion open the database often; an up-to-date
+        // schema needs no work and no write lock.
+        if version == crate::db_more::SCHEMA_VERSION {
+            return Ok(());
+        }
         self.conn
             .execute_batch(SCHEMA)
             .map_err(|e| format!("Database initialiseren mislukt: {e}"))?;
@@ -458,6 +463,7 @@ PRAGMA foreign_keys = ON;
             "filament_profiles",
             "document_counters",
             "import_events",
+            "slice_jobs",
             "settings",
         ] {
             tx.execute(&format!("DELETE FROM {table}"), [])
@@ -909,7 +915,35 @@ PRAGMA foreign_keys = ON;
                 out = rows.flatten().collect();
             }
         }
+        // One query for all rows is faster than one query per print.
+        let mut colors: std::collections::HashMap<i64, Vec<(String, f64)>> = std::collections::HashMap::new();
+        if let Ok(mut stmt) =
+            self.conn.prepare("SELECT print_id, color_hex, grams FROM print_filaments ORDER BY print_id, position, id")
+        {
+            if let Ok(rows) = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))) {
+                for (print, color, grams) in rows.flatten() {
+                    colors.entry(print).or_default().push((color, grams));
+                }
+            }
+        }
+        for job in &mut out {
+            job.colors = job.id.and_then(|id| colors.remove(&id)).unwrap_or_default();
+        }
         out
+    }
+
+    /// Weight per colour of all prints that still have to be settled.
+    pub fn open_colors(&self) -> Vec<(String, f64)> {
+        let Ok(mut stmt) = self.conn.prepare(
+            "SELECT upper(f.color_hex), SUM(f.grams * p.quantity) AS total FROM print_filaments f
+             JOIN prints p ON p.id = f.print_id
+             WHERE p.invoice_id IS NULL AND p.status IN ('new','unpaid','selected')
+             GROUP BY upper(f.color_hex) HAVING total > 0 ORDER BY total DESC",
+        ) else {
+            return Vec::new();
+        };
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?))).map(|rows| rows.flatten().collect());
+        rows.unwrap_or_default()
     }
 
     pub fn open_print_count(&self) -> i64 {
@@ -1054,7 +1088,17 @@ PRAGMA foreign_keys = ON;
         }
         let _ = self.release_print_stock(id);
         self.conn.execute("DELETE FROM prints WHERE id=?1", [id]).map_err(|e| e.to_string())?;
-        Ok(thumbnail)
+        // Repeated prints and statements can share one picture.
+        let shared: bool = self
+            .conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM prints WHERE thumbnail_path=?1)
+                     OR EXISTS(SELECT 1 FROM invoice_items WHERE thumbnail_path=?1)",
+                [&thumbnail],
+                |row| row.get(0),
+            )
+            .unwrap_or(true);
+        Ok(if shared { String::new() } else { thumbnail })
     }
 
     pub fn material_types(&self) -> Vec<String> {
@@ -1537,34 +1581,6 @@ PRAGMA foreign_keys = ON;
         stats
     }
 
-    pub fn costs_by_month(&self, months: i64) -> Vec<(String, i64)> {
-        let today = Local::now().date_naive();
-        let mut keys: Vec<String> = Vec::new();
-        for offset in (0..months.max(1)).rev() {
-            let months_back = chrono::Months::new(offset as u32);
-            let date = today
-                .with_day(1)
-                .unwrap_or(today)
-                .checked_sub_months(months_back)
-                .unwrap_or(today);
-            keys.push(format!("{:04}-{:02}", date.year(), date.month()));
-        }
-        let mut mapping: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
-        if let Ok(mut stmt) = self.conn.prepare(
-            "SELECT substr(imported_at,1,7) AS maand, COALESCE(SUM(total_cost_cents*quantity),0)
-             FROM prints WHERE substr(imported_at,1,7) >= ?1 GROUP BY maand ORDER BY maand",
-        ) {
-            if let Ok(rows) = stmt.query_map([keys.first().cloned().unwrap_or_default()], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-            }) {
-                for (key, value) in rows.flatten() {
-                    mapping.insert(key, value);
-                }
-            }
-        }
-        keys.into_iter().map(|key| (key.clone(), *mapping.get(&key).unwrap_or(&0))).collect()
-    }
-
     // -- import log --------------------------------------------------
     pub fn add_import_event(&self, status: &str, file_name: &str, hash: &str, message: &str, print_id: Option<i64>) {
         let _ = self.conn.execute(
@@ -1786,6 +1802,7 @@ fn row_to_print(row: &Row<'_>) -> rusqlite::Result<PrintJob> {
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or(serde_json::Value::Null);
     Ok(PrintJob {
+        colors: Vec::new(),
         id: Some(row.get("id")?),
         name: row.get("name")?,
         imported_at: row.get("imported_at")?,
@@ -1955,6 +1972,31 @@ mod import_match_tests {
             .find_filament_for_import("GFA00", "PLA", "#8E9089", "Bambu Lab", "PLA Basic")
             .expect("same colour should match");
         assert_eq!(found.id, Some(id));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn report_parts_never_exceed_the_total() {
+        let dir = std::env::temp_dir().join(format!("printbill-report-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let db = Db::open(&dir.join("printbill.db")).unwrap();
+        // Same print twice: once with electricity in its total, once without.
+        for (hash, day, total) in [("a", "2026-03-04", 130), ("b", "2026-03-04", 120), ("c", "2026-05-01", 130)] {
+            db.conn
+                .execute(
+                    "INSERT INTO prints(name, file_hash, imported_at, created_at, updated_at, quantity, material_cost_cents, energy_cost_cents, machine_cost_cents, extra_cost_cents, total_cost_cents)
+                     VALUES('x', ?1, ?2 || ' 10:00:00', ?2, ?2, 2, 100, 10, 0, 20, ?3)",
+                    params![hash, day, total],
+                )
+                .unwrap();
+        }
+        let sum = db.period_summary("2026-01-01", "2026-12-31");
+        assert_eq!((sum.print_count, sum.material_cents, sum.energy_cents, sum.total_cents), (6, 600, 40, 760));
+        let days = db.prints_per_day("2026-01-01", "2026-12-31");
+        assert_eq!(days.get("2026-03-04"), Some(&(4, 500)));
+        assert_eq!(days.len(), 2);
+        assert_eq!(db.costs_by_project("2026-01-01", "2026-12-31"), vec![(String::new(), 6, 760)]);
+        assert_eq!(db.recent_months(7).len(), 7);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

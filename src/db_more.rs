@@ -1,6 +1,6 @@
-//! Schema v10 additions: filament purchases and stock movements, electricity
+//! Schema v10 and v11 additions: filament purchases and stock movements, electricity
 //! profiles, multiple printers, custom costs, clients, quotes, orders, VAT,
-//! payment details and units on quote/order lines. Migrations only add tables
+//! payment details, units on quote/order lines and Bambu Studio slices. Migrations only add tables
 //! and columns, so existing data is kept in place.
 
 use chrono::Datelike;
@@ -10,7 +10,7 @@ use crate::db::{Db, DbResult};
 use crate::format;
 use crate::models::*;
 
-pub const SCHEMA_VERSION: i64 = 10;
+pub const SCHEMA_VERSION: i64 = 11;
 
 pub fn migrate(db: &Db) -> DbResult<()> {
     let version: i64 = db
@@ -200,8 +200,30 @@ CREATE TABLE IF NOT EXISTS order_items (
     ensure_column(db, "electricity_profiles", "archived", "INTEGER NOT NULL DEFAULT 0")?;
     ensure_column(db, "quote_items", "unit", "TEXT NOT NULL DEFAULT 'piece'")?;
     ensure_column(db, "order_items", "unit", "TEXT NOT NULL DEFAULT 'piece'")?;
+    // Schema v11: slices found by the Bambu Studio companion.
     db.conn
-        .execute_batch("PRAGMA user_version = 10")
+        .execute_batch(
+            r#"
+CREATE TABLE IF NOT EXISTS slice_jobs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    session TEXT NOT NULL DEFAULT '',
+    slot TEXT NOT NULL DEFAULT '',
+    content_hash TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL,
+    message TEXT NOT NULL DEFAULT '',
+    print_id INTEGER REFERENCES prints(id) ON DELETE SET NULL,
+    payload TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS idx_slice_jobs_slot ON slice_jobs(session, slot);
+CREATE INDEX IF NOT EXISTS idx_prints_hash ON prints(file_hash);
+"#,
+        )
+        .map_err(|e| format!("Database bijwerken mislukt: {e}"))?;
+    db.conn
+        .execute_batch("PRAGMA user_version = 11")
         .map_err(|e| format!("Database bijwerken mislukt: {e}"))?;
     Ok(())
 }
@@ -1274,7 +1296,7 @@ impl Db {
         tx.execute(
             "INSERT INTO orders(order_number, client_id, quote_id, title, status, order_date, deadline, notes, vat_rate_bp, vat_inclusive, total_cents, cost_cents, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             params![
-                number, quote.client_id, Some(quote_id), quote.title, "confirmed", format::today_iso(), "", quote.notes,
+                number, quote.client_id, Some(quote_id), quote.title, "new", format::today_iso(), "", quote.notes,
                 quote.vat_rate_bp, if quote.vat_inclusive { 1 } else { 0 }, subtotal, cost, stamp, stamp
             ],
         ).map_err(|e| e.to_string())?;
@@ -1407,6 +1429,8 @@ impl Db {
     }
 
     // -- reports and analytics ---------------------------------------
+    /// Totals of a period. Electricity only counts for prints whose total
+    /// includes it, so the parts never add up to more than the total.
     pub fn period_summary(&self, from: &str, to: &str) -> PeriodSummary {
         let mut summary = PeriodSummary::default();
         if let Ok((
@@ -1424,7 +1448,9 @@ impl Db {
             "SELECT COALESCE(SUM(p.quantity),0),
                     COALESCE((SELECT SUM(pf.grams * p2.quantity) FROM print_filaments pf JOIN prints p2 ON p2.id=pf.print_id WHERE substr(p2.imported_at,1,10) >= ?1 AND substr(p2.imported_at,1,10) <= ?2),0),
                     COALESCE(SUM(p.material_cost_cents * p.quantity),0),
-                    COALESCE(SUM(p.energy_cost_cents * p.quantity),0),
+                    COALESCE(SUM(CASE WHEN p.total_cost_cents - p.material_cost_cents - COALESCE(p.custom_cost_cents,0) - p.energy_cost_cents
+                                      IN (0, p.machine_cost_cents, p.extra_cost_cents, p.machine_cost_cents + p.extra_cost_cents)
+                                 THEN p.energy_cost_cents ELSE 0 END * p.quantity),0),
                     COALESCE(SUM(p.machine_cost_cents * p.quantity),0),
                     COALESCE(SUM(p.extra_cost_cents * p.quantity),0),
                     COALESCE(SUM(COALESCE(p.custom_cost_cents,0) * p.quantity),0),
@@ -1481,6 +1507,47 @@ impl Db {
             out.push((format!("{year:04}-{month:02}"), self.period_summary(&from, &to)));
         }
         out
+    }
+
+    /// The last `count` months, the current one included.
+    pub fn recent_months(&self, count: u32) -> Vec<(String, PeriodSummary)> {
+        let today = chrono::Local::now().date_naive();
+        (0..count)
+            .rev()
+            .filter_map(|back| today.with_day(1)?.checked_sub_months(chrono::Months::new(back)))
+            .map(|date| {
+                let key = date.format("%Y-%m").to_string();
+                let summary = self.period_summary(&format!("{key}-01"), &format!("{key}-31"));
+                (key, summary)
+            })
+            .collect()
+    }
+
+    /// Prints and costs per project, most expensive first. Prints without a
+    /// project have an empty name.
+    pub fn costs_by_project(&self, from: &str, to: &str) -> Vec<(String, i64, i64)> {
+        let Ok(mut stmt) = self.conn.prepare(
+            "SELECT COALESCE(pr.name,''), COALESCE(SUM(p.quantity),0), COALESCE(SUM(p.total_cost_cents * p.quantity),0)
+             FROM prints p LEFT JOIN projects pr ON pr.id=p.project_id
+             WHERE substr(p.imported_at,1,10) >= ?1 AND substr(p.imported_at,1,10) <= ?2
+             GROUP BY COALESCE(pr.name,'') ORDER BY 3 DESC",
+        ) else {
+            return Vec::new();
+        };
+        let rows = stmt.query_map(params![from, to], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)));
+        rows.map(|rows| rows.flatten().collect()).unwrap_or_default()
+    }
+
+    /// Prints and costs per day, only for days with prints.
+    pub fn prints_per_day(&self, from: &str, to: &str) -> std::collections::BTreeMap<String, (i64, i64)> {
+        let Ok(mut stmt) = self.conn.prepare(
+            "SELECT substr(imported_at,1,10), COALESCE(SUM(quantity),0), COALESCE(SUM(total_cost_cents * quantity),0)
+             FROM prints WHERE substr(imported_at,1,10) >= ?1 AND substr(imported_at,1,10) <= ?2 GROUP BY 1",
+        ) else {
+            return Default::default();
+        };
+        let rows = stmt.query_map(params![from, to], |row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?))));
+        rows.map(|rows| rows.flatten().collect()).unwrap_or_default()
     }
 
     pub fn year_invoice_count(&self, year: i32) -> i64 {
@@ -1854,6 +1921,7 @@ pub(crate) fn row_to_invoice_public(row: &Row<'_>) -> rusqlite::Result<Invoice> 
 
 fn row_to_print_public(row: &Row<'_>) -> rusqlite::Result<PrintJob> {
     Ok(PrintJob {
+        colors: Vec::new(),
         id: row.get("id").ok(),
         name: row.get("name")?,
         imported_at: row.get("imported_at")?,

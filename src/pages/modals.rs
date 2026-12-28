@@ -11,88 +11,7 @@ use crate::i18n::Lang;
 use crate::models::FilamentProfile;
 use crate::theme;
 
-fn modal(
-    ctx: &egui::Context,
-    pal: &theme::Palette,
-    title: &str,
-    subtitle: &str,
-    width: f32,
-    add: impl FnOnce(&mut egui::Ui),
-) {
-    // Keep the dialog inside the window, even when the user makes the window
-    // smaller. A scroll area keeps all buttons reachable.
-    let screen = ctx.screen_rect();
-    let width = width.min((screen.width() - 32.0).max(300.0));
-    let max_body = (screen.height() - 150.0).max(180.0);
-    egui::Window::new(title)
-        .id(egui::Id::new(title))
-        .title_bar(false)
-        .collapsible(false)
-        .resizable(false)
-        .order(egui::Order::Foreground)
-        .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-        .frame(theme::modal_frame(pal))
-        .min_width(width)
-        .max_width(width)
-        .show(ctx, |ui| {
-            ui.set_width(width - 44.0);
-            ui.set_max_width(width - 44.0);
-            ui.vertical(|ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 11.0;
-                    let (bar, _) = ui.allocate_exact_size(Vec2::new(3.0, 38.0), Sense::hover());
-                    ui.painter().rect_filled(bar, 1.5, pal.accent);
-                    ui.vertical(|ui| {
-                        ui.label(
-                            RichText::new(title)
-                                .size(20.0)
-                                .family(theme::bold())
-                                .color(pal.text),
-                        );
-                        ui.add(
-                            egui::Label::new(RichText::new(subtitle).size(11.5).color(pal.muted))
-                                .wrap(),
-                        );
-                    });
-                });
-                ui.add_space(12.0);
-                theme::divider(ui, pal);
-                ui.add_space(14.0);
-                egui::ScrollArea::vertical()
-                    .id_salt(("modal_body", title))
-                    .max_height(max_body)
-                    .min_scrolled_height(max_body)
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        theme::constrain_width(ui, ui.available_width());
-                        add(ui);
-                    });
-            });
-        });
-}
-
-fn footer_buttons(
-    ui: &mut egui::Ui,
-    pal: &theme::Palette,
-    cancel: &mut bool,
-    save: &mut bool,
-    cancel_label: &str,
-    save_label: &str,
-) {
-    ui.add_space(14.0);
-    theme::divider(ui, pal);
-    ui.add_space(8.0);
-    ui.horizontal(|ui| {
-        if theme::secondary(ui, pal, cancel_label).clicked() {
-            *cancel = true;
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if theme::primary(ui, pal, save_label).clicked() {
-                *save = true;
-            }
-        });
-    });
-}
+use crate::pages::widgets::{self, footer_buttons, modal};
 
 /// Customer form shared by the settings page, the statement wizard and the
 /// statement edit dialog: private / company choice, name, address.
@@ -229,7 +148,7 @@ impl App {
                                             .family(theme::bold())
                                             .color(pal.text),
                                     );
-                                    ui.label(RichText::new(description).size(10.0).color(pal.muted));
+                                    ui.label(RichText::new(description).size(11.5).color(pal.muted));
                                 });
                             });
                         })
@@ -324,7 +243,7 @@ impl App {
             .to_string()
         };
         let mut local_delete = false;
-        let editor_scroll_h = (ctx.screen_rect().height() - 360.0).clamp(220.0, 540.0);
+        let editor_scroll_h = (ctx.screen_rect().height() - 300.0).clamp(220.0, 680.0);
         modal(ctx, &pal, &title, &subtitle, 920.0, |ui| {
             egui::ScrollArea::vertical()
                 .id_salt("print_editor_scroll")
@@ -417,7 +336,7 @@ impl App {
                                     }
                                 });
                             if !editor.job.printer_model.trim().is_empty() && editor.job.printer_id.is_none() {
-                                ui.label(RichText::new(&editor.job.printer_model).size(9.8).color(pal.muted));
+                                ui.label(RichText::new(&editor.job.printer_model).size(11.5).color(pal.muted));
                             }
                         });
                         ui.add_space(8.0);
@@ -434,7 +353,7 @@ impl App {
                                     format::grams(editor.job.total_grams),
                                     format::duration(editor.job.print_time_seconds)
                                 ))
-                                .size(10.0)
+                                .size(11.5)
                                 .color(pal.muted),
                             );
                         });
@@ -448,7 +367,7 @@ impl App {
                     if editor.job.filaments.is_empty() {
                         ui.label(
                             RichText::new(self.t("Geen filamentregels.", "No filament rows."))
-                                .size(11.0)
+                                .size(12.0)
                                 .color(pal.muted),
                         );
                     }
@@ -464,7 +383,7 @@ impl App {
                                     ui.vertical(|ui| {
                                         ui.label(
                                             RichText::new(filament.label())
-                                                .size(11.8)
+                                                .size(12.0)
                                                 .family(theme::bold())
                                                 .color(pal.text),
                                         );
@@ -476,7 +395,7 @@ impl App {
                                         if !filament.ams_info.is_empty() {
                                             sub = format!("{}  \u{00b7}  {}", sub, filament.ams_info);
                                         }
-                                        ui.label(RichText::new(sub).size(9.5).color(pal.muted));
+                                        ui.label(RichText::new(sub).size(11.5).color(pal.muted));
                                     });
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                         let mut euro = filament.price_per_kg_cents as f64 / 100.0;
@@ -528,7 +447,7 @@ impl App {
                                         );
                                         ui.label(
                                             RichText::new(format!("{}", index + 1))
-                                                .size(9.5)
+                                                .size(11.5)
                                                 .color(pal.muted),
                                         );
                                     });
@@ -541,7 +460,7 @@ impl App {
                                                 "Prijs ontbreekt: deze kosten tellen niet mee.",
                                                 "Price missing: these costs do not count.",
                                             ))
-                                            .size(9.5)
+                                            .size(11.5)
                                             .color(pal.warning),
                                         );
                                     } else {
@@ -551,7 +470,7 @@ impl App {
                                                 self.t("Materiaalkosten", "Material cost"),
                                                 format::money(filament.material_cost_cents)
                                             ))
-                                            .size(9.5)
+                                            .size(11.5)
                                             .color(pal.muted),
                                         );
                                     }
@@ -560,7 +479,7 @@ impl App {
                                             .add(
                                                 egui::Button::new(
                                                     RichText::new(self.t("Prijs wissen", "Clear price"))
-                                                        .size(9.5)
+                                                        .size(11.5)
                                                         .color(pal.muted),
                                                 )
                                                 .frame(false),
@@ -615,7 +534,7 @@ impl App {
                                 self.t("Gekoppelde kostenposten", "Linked cost items"),
                                 job_custom_costs.iter().map(|c| format!("{} {}", c.name, format::money(c.amount_cents))).collect::<Vec<_>>().join(", ")
                             ))
-                            .size(10.5)
+                            .size(11.5)
                             .color(pal.muted),
                         );
                     }
@@ -639,7 +558,7 @@ impl App {
                                 for warning in editor.job.warnings.iter().take(4) {
                                     ui.label(
                                         RichText::new(warning)
-                                            .size(9.8)
+                                            .size(11.5)
                                             .color(pal.warning),
                                     );
                                 }
@@ -647,7 +566,7 @@ impl App {
                     }
                     if let Some(error) = &editor.error {
                         ui.add_space(6.0);
-                        ui.label(RichText::new(error).size(10.5).color(pal.danger));
+                        ui.label(RichText::new(error).size(11.5).color(pal.danger));
                     }
 
                     // Live totals
@@ -717,7 +636,7 @@ impl App {
                                     if total.is_empty() {
                                         total = self.t("Alleen materiaal", "Material only").to_string();
                                     }
-                                    ui.label(RichText::new(total).size(9.8).color(pal.muted));
+                                    ui.label(RichText::new(total).size(11.5).color(pal.muted));
                                 });
                             });
                         });
@@ -784,7 +703,9 @@ impl App {
                     theme::parse_hex(&editor.profile.color_hex).g(),
                     theme::parse_hex(&editor.profile.color_hex).b(),
                 ];
-                if ui.color_edit_button_srgb(&mut rgb).changed() {
+                let swatch = ui.color_edit_button_srgb(&mut rgb);
+                ui.painter().rect_stroke(swatch.rect, 4.0, egui::Stroke::new(1.0, pal.border));
+                if swatch.changed() {
                     editor.profile.color_hex = format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]);
                 }
                 ui.vertical(|ui| {
@@ -802,7 +723,7 @@ impl App {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
                         theme::color_swatch_sized(ui, &pal, 12.0, 3.0, &editor.profile.color_hex);
-                        ui.label(RichText::new(color_name).size(10.5).color(pal.muted));
+                        ui.label(RichText::new(color_name).size(11.5).color(pal.muted));
                     });
                 });
             });
@@ -882,6 +803,7 @@ impl App {
             ui.add_space(10.0);
             ui.horizontal_top(|ui| {
                 ui.vertical(|ui| {
+                    ui.set_max_width(200.0);
                     theme::small_label(ui, self.t("Status", "Status"), &pal);
                     let options = vec![
                         ("active".to_string(), self.t("Actief", "Active").to_string()),
@@ -895,7 +817,8 @@ impl App {
                     theme::small_label(ui, self.t("Aankoopdatum", "Purchase date"), &pal);
                     ui.add(
                         egui::TextEdit::singleline(&mut editor.profile.purchase_date)
-                            .hint_text("YYYY-MM-DD")
+                            .hint_text(egui::RichText::new("YYYY-MM-DD").color(pal.muted))
+                            .margin(Vec2::new(9.0, 7.0))
                             .desired_width(130.0),
                     );
                 });
@@ -912,7 +835,7 @@ impl App {
             });
             if let Some(error) = &editor.error {
                 ui.add_space(6.0);
-                ui.label(RichText::new(error).size(10.5).color(pal.danger));
+                ui.label(RichText::new(error).size(11.5).color(pal.danger));
             }
             ui.add_space(10.0);
             theme::divider(ui, &pal);
@@ -989,7 +912,7 @@ impl App {
                                         if !row.profile.color_hex.is_empty() {
                                             sub = format!("{}  \u{00b7}  {}", sub, format::color_label(&row.profile.color_hex, self.lang));
                                         }
-                                        ui.label(RichText::new(sub).size(9.5).color(pal.muted));
+                                        ui.label(RichText::new(sub).size(11.5).color(pal.muted));
                                     });
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                         if theme::ghost(ui, &pal, self.t("Overslaan", "Skip")).clicked() {
@@ -1030,7 +953,7 @@ impl App {
                                         }
                                         ui.label(
                                             RichText::new(format::color_label(&row.profile.color_hex, self.lang))
-                                                .size(9.5)
+                                                .size(11.5)
                                                 .color(pal.muted),
                                         );
                                     });
@@ -1068,7 +991,7 @@ impl App {
                                         } else {
                                             self.t("Nog geen prijs", "No price yet").to_string()
                                         };
-                                        ui.label(RichText::new(per_kg).size(11.0).color(pal.text));
+                                        ui.label(RichText::new(per_kg).size(12.0).color(pal.text));
                                     });
                                 });
                             });
@@ -1082,7 +1005,7 @@ impl App {
             }
             if let Some(error) = &prompt.error {
                 ui.add_space(6.0);
-                ui.label(RichText::new(error).size(10.5).color(pal.danger));
+                ui.label(RichText::new(error).size(11.5).color(pal.danger));
             }
             ui.add_space(10.0);
             theme::divider(ui, &pal);
@@ -1146,7 +1069,7 @@ impl App {
             theme::multiline_field(ui, self.t("Notities", "Notes"), &mut editor.project.notes, &pal, 2);
             if let Some(error) = &editor.error {
                 ui.add_space(6.0);
-                ui.label(RichText::new(error).size(10.5).color(pal.danger));
+                ui.label(RichText::new(error).size(11.5).color(pal.danger));
             }
             footer_buttons(ui, &pal, &mut close, &mut save, self.t("Annuleren", "Cancel"), self.t("Opslaan", "Save"));
         });
@@ -1201,6 +1124,7 @@ impl App {
                     ui.add_space(8.0);
                     ui.horizontal_wrapped(|ui| {
                         ui.vertical(|ui| {
+                            ui.set_max_width(170.0);
                             theme::small_label(ui, self.t("PDF-taal", "PDF language"), &pal);
                             let mut language = if invoice.language.trim().is_empty() {
                                 self.settings.pdf_language.clone()
@@ -1213,13 +1137,14 @@ impl App {
                         });
                         ui.add_space(8.0);
                         ui.vertical(|ui| {
+                            ui.set_max_width(230.0);
                             theme::small_label(ui, self.t("Valuta", "Currency"), &pal);
                             let mut currency = if invoice.currency_code.trim().is_empty() {
                                 self.settings.currency_code.clone()
                             } else {
                                 invoice.currency_code.clone()
                             };
-                            let options: Vec<(String, String)> = format::Currency::ALL.iter().map(|c| (c.code().to_string(), format!("{} - {}", c.code(), c.name(self.lang)))).collect();
+                            let options: Vec<(String, String)> = format::Currency::ALL.iter().map(|c| (c.code().to_string(), c.name(self.lang).to_string())).collect();
                             crate::pages::widgets::dropdown(ui, &pal, "invoice_currency", &mut currency, &options);
                             invoice.currency_code = currency;
                         });
@@ -1274,12 +1199,12 @@ impl App {
                         ui.add_space(8.0);
                         ui.vertical(|ui| {
                             theme::small_label(ui, self.t("Vervaldatum", "Due date"), &pal);
-                            ui.add(egui::TextEdit::singleline(&mut invoice.due_date).desired_width(120.0).hint_text("YYYY-MM-DD"));
+                            ui.add(egui::TextEdit::singleline(&mut invoice.due_date).desired_width(120.0).margin(Vec2::new(9.0, 7.0)).hint_text(egui::RichText::new("YYYY-MM-DD").color(pal.muted)));
                         });
                         ui.add_space(8.0);
                         ui.vertical(|ui| {
                             theme::small_label(ui, self.t("Betaaldatum", "Paid date"), &pal);
-                            ui.add(egui::TextEdit::singleline(&mut invoice.paid_date).desired_width(120.0).hint_text("YYYY-MM-DD"));
+                            ui.add(egui::TextEdit::singleline(&mut invoice.paid_date).desired_width(120.0).margin(Vec2::new(9.0, 7.0)).hint_text(egui::RichText::new("YYYY-MM-DD").color(pal.muted)));
                         });
                     });
                     let (excl, vat, incl) = invoice.vat_breakdown();
@@ -1332,7 +1257,7 @@ impl App {
                             "Bij opslaan wordt de PDF opnieuw gemaakt. De vorige versie blijft bewaard.",
                             "Saving regenerates the PDF. The previous version is kept.",
                         ))
-                        .size(10.0)
+                        .size(11.5)
                         .color(pal.muted),
                     );
                 });
@@ -1383,7 +1308,7 @@ impl App {
                     .max(240.0)
                     .min((avail - gap - 240.0).max(240.0));
                 let right_w = (avail - gap - left_w).max(220.0);
-                let wizard_scroll_h = (ctx.screen_rect().height() - 330.0).clamp(220.0, 500.0);
+                let wizard_scroll_h = (ctx.screen_rect().height() - 330.0).clamp(220.0, 620.0);
                 egui::ScrollArea::vertical()
                     .id_salt("wizard_compose_scroll")
                     .max_height(wizard_scroll_h)
@@ -1418,48 +1343,37 @@ impl App {
                             ui.add_space(4.0);
                             egui::ScrollArea::vertical()
                                 .id_salt("wizard_prints")
-                                .max_height(340.0)
+                                .max_height(wizard_scroll_h - 44.0)
+                                .min_scrolled_height(wizard_scroll_h - 44.0)
                                 .auto_shrink([false, true])
                                 .show(ui, |ui| {
-                                    let candidates = wizard.candidates.clone();
-                                    for job in candidates.iter() {
+                                    ui.spacing_mut().item_spacing.y = 0.0;
+                                    for job in &wizard.candidates {
                                         let Some(id) = job.id else { continue };
                                         let mut checked = wizard.checked.contains(&id);
-                                        ui.horizontal(|ui| {
-                                            if ui.checkbox(&mut checked, "").changed() {
-                                                if checked {
-                                                    wizard.checked.insert(id);
-                                                } else {
-                                                    wizard.checked.remove(&id);
-                                                }
-                                            }
-                                            ui.vertical(|ui| {
-                                                ui.label(
-                                                    RichText::new(&job.name)
-                                                        .size(11.5)
-                                                        .family(theme::bold())
-                                                        .color(pal.text),
-                                                );
-                                                let mut sub = format::date(&job.imported_at);
-                                                if job.quantity > 1 {
-                                                    sub.push_str(&format!("  \u{00b7}  {}x", job.quantity));
-                                                }
-                                                if !job.missing_price_filaments().is_empty() {
-                                                    sub.push_str(&format!("  \u{00b7}  {}", self.t("prijs ontbreekt", "price missing")));
-                                                }
-                                                ui.label(RichText::new(sub).size(9.5).color(pal.muted));
-                                            });
-                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                ui.label(
-                                                    RichText::new(format::money(job.effective_total_cost_cents()))
-                                                        .size(11.0)
-                                                        .family(theme::bold())
-                                                        .color(pal.text),
-                                                );
-                                                theme::status_pill(ui, &pal, &job.status, self.status_label(&job.status));
-                                            });
-                                        });
-                                        ui.add_space(2.0);
+                                        let (rect, response) = widgets::list_row(ui, &pal, 50.0, checked);
+                                        if response.clicked() {
+                                            checked = !checked;
+                                        }
+                                        let cells = widgets::columns(rect, &[20.0, 1.0, 84.0]);
+                                        widgets::cell(ui, cells[0], false, |ui| ui.add(egui::Checkbox::without_text(&mut checked)));
+                                        let mut sub = format::date(&job.imported_at);
+                                        if job.quantity > 1 {
+                                            sub.push_str(&format!("  \u{00b7}  {}x", job.quantity));
+                                        }
+                                        let missing = !job.missing_price_filaments().is_empty();
+                                        if missing {
+                                            sub.push_str(&format!("  \u{00b7}  {}", self.t("prijs ontbreekt", "price missing")));
+                                        }
+                                        let (area, middle) = (cells[1], rect.center().y);
+                                        widgets::text_cell(ui, area.with_max_y(middle + 1.0).with_min_y(middle - 20.0), false, &job.name, 13.0, true, pal.text);
+                                        widgets::text_cell(ui, area.with_min_y(middle + 1.0).with_max_y(middle + 19.0), false, &sub, 12.0, false, if missing { pal.warning } else { pal.muted });
+                                        widgets::text_cell(ui, cells[2], true, &format::money(job.effective_total_cost_cents()), 13.0, true, pal.text);
+                                        if checked {
+                                            wizard.checked.insert(id);
+                                        } else {
+                                            wizard.checked.remove(&id);
+                                        }
                                     }
                                 });
                         },
@@ -1596,7 +1510,7 @@ impl App {
                 let totals = calc::combine(&chosen, wizard.include_electricity, wizard.include_machine, wizard.include_extra);
                 ui.add_space(10.0);
                 if let Some(error) = &wizard.error {
-                    ui.label(RichText::new(error).size(10.5).color(pal.danger));
+                    ui.label(RichText::new(error).size(11.5).color(pal.danger));
                     ui.add_space(6.0);
                 }
                 egui::Frame::none()
@@ -1674,7 +1588,7 @@ impl App {
                     ui.add_space(4.0);
                     ui.label(
                         RichText::new(pending.pdf_path.display().to_string())
-                            .size(10.0)
+                            .size(11.5)
                             .color(pal.muted),
                     );
                     ui.add_space(12.0);
@@ -1688,13 +1602,13 @@ impl App {
                                     "De prints worden pas afgerond als je hieronder bevestigt. De PDF staat al klaar in de exportmap.",
                                     "The prints are settled only after you confirm below. The PDF is already in the export folder.",
                                 ))
-                                .size(10.5)
+                                .size(11.5)
                                 .color(pal.muted),
                             );
                         });
                     if let Some(error) = &wizard.error {
                         ui.add_space(8.0);
-                        ui.label(RichText::new(error).size(10.5).color(pal.danger));
+                        ui.label(RichText::new(error).size(11.5).color(pal.danger));
                     }
                     ui.add_space(14.0);
                     ui.horizontal(|ui| {
@@ -1999,7 +1913,7 @@ fn step_dot(ui: &mut egui::Ui, pal: &theme::Palette, number: i32, label: &str, a
     }
     ui.label(
         RichText::new(label)
-            .size(11.0)
+            .size(12.0)
             .family(if active { theme::bold() } else { egui::FontFamily::Proportional })
             .color(color),
     );

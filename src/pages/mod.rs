@@ -1,4 +1,6 @@
+pub mod bambu;
 pub mod business;
+pub mod charts;
 pub mod dashboard;
 pub mod extra_modals;
 pub mod filaments;

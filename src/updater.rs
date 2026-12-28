@@ -1215,8 +1215,8 @@ impl App {
                         ui.add_space(8.0);
                         ui.vertical(|ui| {
                             ui.label(
-                                RichText::new(subtitle.to_uppercase())
-                                    .size(9.2)
+                                RichText::new(subtitle)
+                                    .size(11.5)
                                     .family(theme::bold())
                                     .color(pal.accent_dark),
                             );
@@ -1252,7 +1252,7 @@ impl App {
                                     "Er wordt contact gemaakt met GitHub.",
                                     "Contacting GitHub.",
                                 ))
-                                .size(10.5)
+                                .size(11.5)
                                 .color(pal.muted),
                             );
                             ui.add_space(14.0);
@@ -1349,7 +1349,7 @@ impl App {
                                     "De installer wordt gedownload van GitHub Releases en gecontroleerd met SHA-256.",
                                     "The installer is downloaded from GitHub Releases and verified with SHA-256.",
                                 ))
-                                .size(10.0)
+                                .size(11.5)
                                 .color(pal.muted),
                             );
                             ui.add_space(14.0);
@@ -1388,7 +1388,7 @@ impl App {
                                     "Geen updates beschikbaar.",
                                     "No updates available.",
                                 ))
-                                .size(10.5)
+                                .size(11.5)
                                 .color(pal.muted),
                             );
                             ui.add_space(14.0);
@@ -1415,7 +1415,7 @@ impl App {
                                         lang.pick("Details:", "Details:"),
                                         error.detail
                                     ))
-                                    .size(9.8)
+                                    .size(11.5)
                                     .color(pal.muted),
                                 )
                                 .wrap(),
@@ -1456,7 +1456,7 @@ impl App {
                                     crate::format::human_size(bytes),
                                     crate::format::human_size(total)
                                 ))
-                                .size(10.5)
+                                .size(11.5)
                                 .color(pal.muted),
                             );
                             ui.add_space(4.0);
@@ -1465,7 +1465,7 @@ impl App {
                                     "Downloadvoortgang van de installer. Dit kan even duren.",
                                     "Installer download progress. This can take a moment.",
                                 ))
-                                .size(10.0)
+                                .size(11.5)
                                 .color(pal.muted),
                             );
                             ui.add_space(14.0);
@@ -1507,7 +1507,7 @@ impl App {
                                             "Je prints, instellingen en bestanden blijven behouden.",
                                             "Your prints, settings and files are kept.",
                                         ))
-                                        .size(10.0)
+                                        .size(11.5)
                                         .color(pal.muted),
                                     );
                                 });
@@ -1517,7 +1517,7 @@ impl App {
                                     "Windows kan om beheerdersrechten vragen om de installer te starten.",
                                     "Windows may ask for administrator rights to start the installer.",
                                 ))
-                                .size(10.0)
+                                .size(11.5)
                                 .color(pal.muted),
                             );
                             if let Some(path) = &downloaded_path {
@@ -1525,7 +1525,7 @@ impl App {
                                 ui.add(
                                     egui::Label::new(
                                         RichText::new(path.display().to_string())
-                                            .size(9.5)
+                                            .size(11.5)
                                             .color(pal.muted),
                                     )
                                     .wrap(),
@@ -1555,7 +1555,7 @@ impl App {
                                         lang.pick("Details:", "Details:"),
                                         error.detail
                                     ))
-                                    .size(9.8)
+                                    .size(11.5)
                                     .color(pal.muted),
                                 )
                                 .wrap(),
@@ -1584,7 +1584,7 @@ impl App {
                                         lang.pick("Details:", "Details:"),
                                         error.detail
                                     ))
-                                    .size(9.8)
+                                    .size(11.5)
                                     .color(pal.muted),
                                 )
                                 .wrap(),

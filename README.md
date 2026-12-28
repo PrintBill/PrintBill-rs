@@ -52,6 +52,12 @@ Everything stays on your computer. No cloud and no account.
 
 ### Import and calculate
 
+- **Automatic import from Bambu Studio.** Slice as usual; the print appears in
+  PrintBill within seconds, also when PrintBill is closed. A small background
+  companion starts with Windows and only reads Bambu Studio's temporary files.
+  It never changes Bambu Studio. A changed slice of the same plate replaces the
+  earlier one; an identical slice waits for your decision. Manage it in
+  **Settings → Bambu Studio**.
 - Watches the Incoming folder and imports sliced `.gcode.3mf` files
   automatically.
 - Reads the print name, printer, filaments, colour, weight, print time, plate
@@ -59,7 +65,7 @@ Everything stays on your computer. No cloud and no account.
 - Reads Bambu filament profiles, filament IDs and AMS/spool information.
 - Calculates filament, electricity, machine and extra costs per print. Quantity
   per print is supported, including on the PDF.
-- Importing the same file again creates a new print, so you can print the same
+- Importing the same file again with **Import** creates a new print, so you can print the same
   model again weeks later.
 - **Professional and personal mode.** Professional adds company details, VAT,
   IBAN/BIC and a billed-to block to the PDF. Personal uses the same layout
@@ -91,8 +97,12 @@ Everything stays on your computer. No cloud and no account.
 - **PrintFarm:** view, add and remove printers directly in PrintFarm. Extensive
   printer settings stay in Settings.
 - **Projects and print history** with search and filters.
-- **Reports:** year overview, usage reports, cost forecast and financial
-  overview, with PDF and CSV export.
+- **Reports with charts:** costs per month, cost split, comparison with last
+  year, cost per project, a print calendar, filament and printer usage, and a
+  cost forecast. Exact figures appear on hover. PDF and CSV export included.
+- **Finance:** revenue, costs and profit per month, outstanding and overdue
+  payments, and results per client. Personal mode shows what you spent, billed
+  and received.
 
 ### Privacy, language and updates
 
@@ -113,9 +123,17 @@ Everything stays on your computer. No cloud and no account.
 
 ## Screenshots
 
-| Overview | Import |
+| Overview | Finance |
 |---|---|
-| ![Overview](docs/screenshots/dashboard.png) | ![Import](docs/screenshots/import.png) |
+| ![Overview](docs/screenshots/dashboard.png) | ![Finance](docs/screenshots/finance.png) |
+
+| Year report | Filament stock and usage |
+|---|---|
+| ![Year report](docs/screenshots/reports.png) | ![Filaments](docs/screenshots/filaments.png) |
+
+| Import | Settings |
+|---|---|
+| ![Import](docs/screenshots/import.png) | ![Settings](docs/screenshots/settings.png) |
 
 | Statement builder | PDF cost statement |
 |---|---|
@@ -124,7 +142,7 @@ Everything stays on your computer. No cloud and no account.
 ## Install
 
 1. Open the [latest release](https://github.com/PrintBill/PrintBill-rs/releases/latest).
-2. Download `PrintBill-Setup-1.6.2.exe`.
+2. Download `PrintBill-Setup-1.7.0.exe`.
 3. Start the installer. The default program folder is
    `C:\Program Files\PrintBill`.
 4. Finish the installation and start PrintBill.
@@ -161,7 +179,7 @@ target\release\printbill.exe
 ```
 
 The executable is `target\release\printbill.exe`. The icon and version
-information (1.6.2.0) are added by `build.rs` and come from the Cargo version.
+information (1.7.0.0) are added by `build.rs` and come from the Cargo version.
 
 For a separate test folder:
 
@@ -173,13 +191,14 @@ target\release\printbill.exe
 Useful commands:
 
 ```bat
+printbill.exe --companion               :: run only the Bambu Studio companion
 printbill.exe --init-db                 :: create folders and the database
 printbill.exe --inspect file.gcode.3mf  :: show what the 3MF parser reads
 printbill.exe --invoice-test            :: make a PDF for all open prints (development)
 ```
 
-`PRINTBILL_START_PAGE`, `PRINTBILL_OPEN_PRINT` and `PRINTBILL_START_WIZARD` are
-development helpers to open a page, print or the statement wizard at startup.
+`PRINTBILL_START_PAGE`, `PRINTBILL_START_TAB`, `PRINTBILL_OPEN_PRINT` and `PRINTBILL_START_WIZARD` are
+development helpers to open a page, tab, print or the statement wizard at startup.
 
 ## Build the installer
 
@@ -191,15 +210,15 @@ installer\build_installer.bat
 
 It builds the release executable, copies only the program and licence files to
 `dist\PrintBillRust`, and compiles `installer\PrintBill.iss` with Inno Setup 6.
-The result is `dist\PrintBill-Setup-1.6.2.exe`.
+The result is `dist\PrintBill-Setup-1.7.0.exe`.
 
 The build fails if a database file or a `Database` folder is found in the
 staging folder, so test data cannot end up in a public installer.
 
 The program goes to Program Files, the data stays in `%LOCALAPPDATA%\PrintBill`,
-and the uninstaller asks whether to keep or delete your data. An update over an
-existing installation keeps your data: the installer only clears a data folder
-when it has no installation marker.
+and the uninstaller asks whether to keep or delete your data. Installing or
+updating never removes user data. The installer stops the background companion
+before an update, and the uninstaller also removes its startup entry.
 
 ## Releasing an update
 
@@ -226,8 +245,10 @@ for future releases.
 ## Project structure
 
 - `src/models.rs` — data models, payment status and labels
-- `src/db.rs`, `src/db_more.rs` — SQLite schema (v10), migrations, queries and backups
+- `src/db.rs`, `src/db_more.rs` — SQLite schema (v11), migrations, queries and backups
 - `src/import.rs`, `src/three_mf.rs` — incoming folder, Bambu Studio 3MF parser and print profiles
+- `src/bambu.rs` — finds finished Bambu Studio slices, queues and imports them
+- `src/companion.rs` — background companion, startup entry and tray notifications
 - `src/calc.rs`, `src/format.rs` — cost calculation, units, colour labels and formatting
 - `src/pdf.rs`, `src/reports_pdf.rs` — A4 statements, report PDFs and pagination
 - `src/settings.rs`, `src/paths.rs` — settings, data folders and first-start migration
@@ -244,6 +265,7 @@ for future releases.
 ```text
 %LOCALAPPDATA%\PrintBill\
     Incoming\            New 3MF files
+    Queue\               Bambu Studio slices waiting to be imported
     Processed\           Handled source files
     Invoices\            Generated PDF statements
     Archive\Thumbnails\  Stored print images
@@ -260,6 +282,9 @@ name or a fixed user folder.
 
 - PrintBill stores your prints, filaments, projects, statements, images and
   settings locally in `%LOCALAPPDATA%\PrintBill`. It does not upload this data.
+- For the automatic import PrintBill reads the temporary folder in which Bambu
+  Studio keeps its sliced plates. This happens only on your computer and can be
+  switched off in **Settings → Bambu Studio**.
 - PrintBill connects to GitHub over HTTPS for updates. At startup it requests
   the latest release from `api.github.com`. GitHub receives the technical
   details of that HTTPS request, such as your IP address, the time and the
@@ -302,4 +327,4 @@ Designed and built by the PrintBill contributors.
 - Fonts: DejaVu Sans.
 - Logo: PrintBill.
 
-<p align="center"><sub>Version 1.6.0 · MIT licensed · Built for Windows 10 and 11.</sub></p>
+<p align="center"><sub>Version 1.7.0 · MIT licensed · Built for Windows 10 and 11.</sub></p>

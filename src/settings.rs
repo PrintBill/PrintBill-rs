@@ -3,7 +3,7 @@
 use crate::calc::CostSettings;
 use crate::paths::Paths;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct AppSettings {
     pub import_folder: String,
     pub export_folder: String,
@@ -62,6 +62,13 @@ pub struct AppSettings {
     /// Warning threshold for filament stock in grams.
     pub low_stock_g: f64,
     pub default_printer_id: Option<i64>,
+    /// Automatic import of Bambu Studio slices by the background companion.
+    pub bambu_enabled: bool,
+    pub bambu_auto_import: bool,
+    pub bambu_autostart: bool,
+    pub bambu_notify: bool,
+    /// Slicing the same plate again: "update" the print or add a "new" one.
+    pub bambu_reslice: String,
 }
 
 impl AppSettings {
@@ -117,6 +124,11 @@ impl AppSettings {
             vat_inclusive_default: false,
             low_stock_g: 100.0,
             default_printer_id: None,
+            bambu_enabled: true,
+            bambu_auto_import: true,
+            bambu_autostart: true,
+            bambu_notify: true,
+            bambu_reslice: "update".to_string(),
         }
     }
 
@@ -247,6 +259,11 @@ impl AppSettings {
         text!(pdf_language);
         number!(vat_rate_bp);
         flag!(vat_inclusive_default);
+        flag!(bambu_enabled);
+        flag!(bambu_auto_import);
+        flag!(bambu_autostart);
+        flag!(bambu_notify);
+        text!(bambu_reslice);
         if let Some(value) = get("low_stock_g") {
             if let Ok(parsed) = value.trim().parse::<f64>() {
                 self.low_stock_g = parsed;
@@ -384,6 +401,11 @@ impl AppSettings {
         put!(pdf_language);
         put!(vat_rate_bp);
         putbool!(vat_inclusive_default);
+        putbool!(bambu_enabled);
+        putbool!(bambu_auto_import);
+        putbool!(bambu_autostart);
+        putbool!(bambu_notify);
+        put!(bambu_reslice);
         payload.push(("setting.low_stock_g".to_string(), self.low_stock_g.to_string()));
         payload.push((
             "setting.default_printer_id".to_string(),
